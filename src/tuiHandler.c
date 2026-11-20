@@ -163,6 +163,25 @@ typedef struct Settings{
   void (*fieldUpdated)(int position, SettingsElement * settingElement); //Position of the setting item row
 } Settings;
 
+typedef struct DropDownEntry{
+  char * title;
+  struct DropDownEntry * next;
+  struct DropDownEntry * child;
+  void (*action)(struct DropDownEntry * entry); //Position of the setting item row
+} DropDownEntry;
+
+typedef struct DropDownMenu{
+  int nColors;
+  Color * colors; //bg-fg hover, alt 1, alt 2
+  int offset;
+  int focused;
+  int selectedIndex[10];
+  int oldSelectedIndex[10];
+  DropDownEntry * entry;
+  void * floatingWindow;
+} DropDownMenu;
+
+
 typedef struct ObjectManagerData{
   int movementMode; // 0 none, 1 move, 2 rotate, 3 scale
   float scaler;
@@ -185,7 +204,8 @@ enum ComponentType { container_t = 0,
                      tabview_t = 2,
                      text_t = 3,
                      treeview_t = 4,
-                     settings_t = 5 };
+                     settings_t = 5,
+                     dd_menu_t = 6};
 typedef struct Component {
   // Basic config
   enum ComponentType component_type;
@@ -257,6 +277,7 @@ typedef struct Component {
     Text text_properties;
     TreeView treeview_properties;
     Settings settings_properties;
+    DropDownMenu dd_menu_properties;
   };
   int childCount;
   // Print buffers
@@ -299,6 +320,7 @@ void drawNumberInputSetting(Component * component, SettingsElement * currentRowE
 void drawLineTextSetting(Component * component, SettingsElement * currentRowElement, int globalX, int globalY, int localRow, int editing);
 void drawCheckSetting(Component * component, SettingsElement * currentRowElement, int globalX, int globalY, int localRow);
 void drawListSetting(Component * component, SettingsElement * currentRowElement, int globalX, int globalY, int localRow, int editing);
+void drawDrowDownMenu(Component *component, int forceDraw);
 void printText(int x, int y, char *text, Color bg, Color fg, Component * component);
 void updateComponent(Component *component, int resize);
 void markComponentResized(Component *component);
@@ -328,6 +350,8 @@ SettingsElement * newSettingsNumberInput(char * title, int isFloat, SettingsElem
 SettingsElement * newSettingsLineText(char * title, int textSize, SettingsElement * prevElement, SettingsElement * nextElement);
 SettingsElement * newSettingsCheck(char * title, int triState, SettingsElement * prevElement, SettingsElement * nextElement);
 SettingsElement * newSettingsList(char * title, char * hintMessage, SettingsElement * prevElement, SettingsElement * nextElement);
+Component * newDropDownMenu(Component * parent);
+DropDownEntry * newDropDownEntry(Component * parentComponent, DropDownEntry * parentEntry, char * title);
 Color *newColor(uint8_t r, uint8_t g, uint8_t b);
 
 int handleInput();
@@ -340,6 +364,7 @@ int handleSettingsNumberFieldKeypress(Component * component, char keypress);
 int handleSettingsLineTextKeypress(Component * component, char keypress);
 int handleSettingsListKeypress(Component * component, char keypress);
 void handleObjectPropertiesUpdate(int position, SettingsElement * settingElement);
+int handleDropDownInput(Component *component, char keypress);
 void closeProgram();
 
 void enable_raw_mode();
@@ -392,8 +417,13 @@ void deleteComponent(Component * component);
 void clearTreeViewElements(Component * treeView);
 void deleteBufferStackComponent(Component * rootComponent);
 void focusBuffer(Component * rootComponent);
+void focusCmp(Component * cmp);
 int handleImportSTLInput(Component * rootComponent, char keypress);
 void updateUrlInputFromTreeview(Component * treeView, SettingsElement * urlInput);
+
+
+//Menu entry actions
+void importSTLAction(DropDownEntry * ddEntry);
 
 /*Color deffinitions*/
 const Color BG_COLOR = (Color){7, 18, 36};
@@ -417,6 +447,7 @@ Component parentComponent;
 Component *focusComponent;
 ComponentTable cmpsToUpdate;
 Component *viewport;
+Component * topMenu;
 Component * objectManagerComponent;
 Component * objectTreeView = NULL;
 Component * objectPropertiesComponent = NULL;
@@ -429,6 +460,7 @@ ObjectManagerData * objectManagerData;
 Object * axisObjects[12];
 Component ** bufferStack = NULL;
 Component * importSTLWindow = NULL;
+static volatile sig_atomic_t resize_pending = 0;
 
 int redrawBuffers = 1;
 int bufferStackLength = 0;
@@ -511,6 +543,7 @@ void handleObjectPropertiesUpdate(int position, SettingsElement * settingElement
     case 0:
       editStringTableEntry(settingElement->line_text_data.textContent, 2, &(selectedTreeElem->texts));
       updated = 0;
+      break;
     case 2:
       selectedObject->pos.x = settingElement->number_data.float_value;
       break;
@@ -800,12 +833,7 @@ int handleTreeViewInput(Component *component, char keypress) {
       updateComponent(viewport, 0);
       break;
     case 27:
-      focusComponent = NULL;
-      objectManagerData->lastSelectedElement = component->treeview_properties.selectedElement;
-      component->treeview_properties.selectedElement = NULL;
-      updateComponent(component, 0);
-      updateComponent(viewport, 0);
-      selectedObject = NULL;
+      focusCmp(NULL);
       //commandHintComponent->text_properties.content = "\0";
       insertString("\0", &(commandHintComponent->text_properties.content));
       return 1;
@@ -1157,21 +1185,13 @@ int handleDefaultInput(Component *component, char keypress) {
 void handleInputNoFocus(char keypress){
   switch (keypress){
     case '1':
-      focusComponent = viewport;
-      calculateCommandHintViewport();
-      updateComponent(viewport, 0);
+      focusCmp(topMenu);
       break;
     case '2':
-      focusComponent = objectManagerComponent;
-      debug("Last selected Item: %d", objectManagerData->lastSelectedElement);
-        if (objectManagerData->lastSelectedElement != NULL){
-        selectedObject = objectManagerData->lastSelectedElement->data;
-        selectedTreeElem = objectManagerData->lastSelectedElement;
-        objectTreeView->treeview_properties.selectedElement = selectedTreeElem;
-      }
-      calculateHintsObjectManager();
-      updateComponent(viewport, 0);
-      updateComponent(objectManagerComponent, 0);
+      focusCmp(viewport);
+      break;
+    case '3':
+      focusCmp(objectManagerComponent);
       break;
   }
 }
@@ -1183,10 +1203,11 @@ int handleViewportInput(Component * component, char keypress){
   Camera myCam = component->viewport_properties.vp_settings->render_settings->active_camera;
   switch (keypress){
     case 27:
-      focusComponent = NULL;
+      focusCmp(NULL);
       //commandHintComponent->text_properties.content = "\0";
       insertString("\0", &(commandHintComponent->text_properties.content));
       updateComponent(component, 0);
+      updateComponent(component->parent, 0);
       break;
 
     case 'w':
@@ -1322,8 +1343,9 @@ int handleImportSTLInput(Component * rootComponent, char keypress){
         case 27:
           //Exit component
           //focusBuffer(&parentComponent);
+          focusCmp(objectManagerComponent);
           deleteBufferStackComponent(importSTLWindow);
-          focusComponent = objectManagerComponent;
+          //focusComponent = objectManagerComponent;
           importSTLWindow = NULL;
           return 1;
           break;
@@ -1339,7 +1361,6 @@ int handleImportSTLInput(Component * rootComponent, char keypress){
             updateUrlInputFromTreeview(treeView, urlInput->settings_properties.focusElement);
           }else{
             //It's not a folder, try to import the stl containing it
-
             Object * obj = importStl(
                 pathToScan,
                 (Vector3d){1, 1, 1},
@@ -1352,6 +1373,9 @@ int handleImportSTLInput(Component * rootComponent, char keypress){
             Object prevObject = curretObjectNode->next->object;
             if (prevObject.tipo == Malla){
               free(prevObject.p_malla);
+            }
+            if (prevObject.material != NULL){
+              free(prevObject.material);
             }
             free(curretObjectNode->next);
             curretObjectNode->next = NULL;
@@ -1568,8 +1592,9 @@ int handleImportSTLInput(Component * rootComponent, char keypress){
               //It's not a folder, try to import the stl containing it
               loadNewObject(stlPath, 0);
             }
+            focusCmp(objectManagerComponent);
             deleteBufferStackComponent(importSTLWindow);
-            focusComponent = objectManagerComponent;
+            //focusComponent = objectManagerComponent;
             importSTLWindow = NULL;
             return 1;
         case 27:
@@ -1621,6 +1646,9 @@ int handleImportSTLInput(Component * rootComponent, char keypress){
 
 void updateUrlInputFromTreeview(Component * treeView, SettingsElement * urlInput){
   int url_len = strlen(treeView->treeview_properties.child->data)-3;
+  if(urlInput->line_text_data.textContent != NULL){
+    free(urlInput->line_text_data.textContent);
+  }
   urlInput->line_text_data.textContent = calloc(sizeof(char)*(urlInput->line_text_data.maxTextSize+1), sizeof(char));
   urlInput->line_text_data.textContent[urlInput->line_text_data.maxTextSize] = '\0';
   strncpy(urlInput->line_text_data.textContent,
@@ -1676,14 +1704,13 @@ int handleSettingInput(Component *component, char keypress) {
         //Go up
         while(nextSettingElement != NULL ){
           nextSettingElement = nextSettingElement->previousElement;
-          offset++;
+          offset--;
           if (nextSettingElement != NULL && nextSettingElement->fieldType != title_s){
             settings->focusElement = nextSettingElement;
             settings->focusElementIndex -= offset;
             break;
           }
         }
-
         break;
       case '\n':
         //Enter pressed
@@ -1718,6 +1745,7 @@ int handleSettingInput(Component *component, char keypress) {
         component->isVisible = 0;
         component->parent->children[0]->isVisible = 1;
         updateComponent(component->parent, 0);
+        break;
       default:
         keyHandled = 0;
         break;
@@ -2050,6 +2078,259 @@ int handleSettingsListKeypress(Component * component, char keypress){
   return keyHandled;
 }
 
+int handleDropDownInput(Component *component, char keypress) {
+  debug("Handling keypress on drop down menu input: %c", keypress);
+  DropDownMenu * settings = &component->dd_menu_properties;
+  int currentLevel = 0;
+  for (int i = 0; i<10; i++){
+    if (settings->selectedIndex[i] == -1){
+      break;
+    }
+    currentLevel = i;
+  }
+  int keyHandled = 1;
+  if (component->isVisible == 0){
+    return 0;
+  }
+  memcpy(settings->oldSelectedIndex, settings->selectedIndex, 10);
+  DropDownEntry * auxEntry = NULL;
+  int populateTreeView = 0;
+  Component * entriesTreeView = NULL;
+  DropDownEntry * currentEntry = NULL;
+  if(currentLevel == 0){
+    //Root level
+    auxEntry = settings->entry;
+    int entryCounter = -1;
+    switch(keypress){
+      case 'l':
+        // Increase selected index respeting boundries
+        settings->selectedIndex[0]++;
+        while(auxEntry != NULL){
+          entryCounter++;
+          if(entryCounter == settings->selectedIndex[0]){
+            break;
+          }
+          auxEntry = auxEntry->next;
+        }
+        if (settings->selectedIndex[0] > entryCounter){
+          settings->selectedIndex[0]--;
+        }
+        break;
+      case 'h':
+        // Decrease selected index respeting boundries
+        settings->selectedIndex[0]--;
+        if (settings->selectedIndex[0] < 0){
+          settings->selectedIndex[0] = 0;
+        }
+        break;
+      case '\n':
+        //Enter pressed, create the window and go down a level
+        Component * floatingWindow = createFloatingWindow();
+        Component * actualFloatingWindow = floatingWindow->children[0];
+        actualFloatingWindow->heightBias = 0.9f;
+        actualFloatingWindow->widthBias = 0.5f;
+        
+        Component * title = newTextComponent("Title", actualFloatingWindow);
+        title->topToTopOf = actualFloatingWindow;
+        title->startToStartOf = actualFloatingWindow;
+        title->endToEndOf = actualFloatingWindow;
+        title->text_properties.bgColor = actualFloatingWindow->backgroundColor;
+
+        Component * treeView = newTreeViewComponent(actualFloatingWindow);
+        treeView->topToBottomOf = title;
+        treeView->startToStartOf = actualFloatingWindow;
+        treeView->endToEndOf = actualFloatingWindow;
+        treeView->autoWidth = 2;
+        treeView->autoHeight = 2;
+
+        Component * commandHint = newTextComponent("hjkl) Navigate   \u21B5) Execute action    ESC) Exit", actualFloatingWindow);
+        commandHint->startToStartOf = actualFloatingWindow;
+        commandHint->endToEndOf = actualFloatingWindow;
+        commandHint->bottomToBottomOf = actualFloatingWindow;
+        commandHint->height = 1;
+        commandHint->autoHeight = 0;
+        
+
+        treeView->bottomToTopOf = commandHint;
+
+        actualFloatingWindow->childCount = 3;
+        actualFloatingWindow->children = malloc(sizeof(Component *)*actualFloatingWindow->childCount);
+        actualFloatingWindow->children[0] = title;
+        actualFloatingWindow->children[1] = treeView;
+        actualFloatingWindow->children[2] = commandHint;
+
+
+        settings->floatingWindow = floatingWindow;
+        entriesTreeView = treeView; 
+        populateTreeView = 1;
+        settings->selectedIndex[currentLevel+1] = 0;
+        focusBuffer(floatingWindow);
+        updateComponent(floatingWindow, 1);
+        focusComponent = topMenu;
+        //focusCmp(topMenu);
+        break;
+      case 27:
+        settings->focused = 0;
+        focusCmp(NULL);
+        break;
+    }
+    updateComponent(component, 0);
+  }else{
+    //Get the floating window
+    Component * floatingWindow = (Component *) settings->floatingWindow;
+    Component * actualFloatingWindow = floatingWindow->children[0];
+    entriesTreeView = actualFloatingWindow->children[1];
+    TreeView * treeSettings = &entriesTreeView->treeview_properties;
+    TreeViewElement * auxTreeElem = NULL;
+
+    switch(keypress){
+      case 27:
+        //Back to root level
+        //Get rid of the floating window and focus root
+        deleteBufferStackComponent(floatingWindow);
+        settings->floatingWindow = NULL;
+        for(int i = 1; i<10; i++){
+          settings->selectedIndex[i] = -1;
+        }
+        //updateComponent(component, 0);
+        break;
+      case 'j':
+        auxTreeElem = getNextTreeViewElement(treeSettings->selectedElement, 1);
+        if (auxTreeElem != NULL){
+          treeSettings->selectedElement = auxTreeElem;
+        }
+        updateComponent(entriesTreeView, 0);
+        break;
+      case 'k':
+        auxTreeElem = getPrevTreeViewElement(treeSettings->selectedElement, 1);
+        if (auxTreeElem != NULL){
+          treeSettings->selectedElement = auxTreeElem;
+        }
+        updateComponent(entriesTreeView, 0);
+        break;
+      case 'l':
+        currentEntry = *((DropDownEntry**)treeSettings->selectedElement->data);
+        if (currentEntry->child != NULL){
+          populateTreeView = 1;
+          settings->selectedIndex[currentLevel+1] = 0;
+          //updateComponent(entriesTreeView, 0);
+        }
+        break;
+      case 'h':
+        if (currentLevel == 1){
+          //Back to root level
+          //Get rid of the floating window and focus root
+          deleteBufferStackComponent(floatingWindow);
+          settings->floatingWindow = NULL;
+          for(int i = 1; i<10; i++){
+            settings->selectedIndex[i] = -1;
+          }
+        }else{
+          populateTreeView = 1;
+          settings->selectedIndex[currentLevel] = -1;
+          //updateComponent(entriesTreeView, 0);
+        }
+        break;
+      case '\n':
+        currentEntry = *((DropDownEntry**)treeSettings->selectedElement->data);
+        if (currentEntry->child == NULL){
+          //Perform action
+          if(currentEntry->action != NULL){
+            deleteBufferStackComponent(floatingWindow);
+            settings->floatingWindow = NULL;
+            focusCmp(NULL);
+            currentEntry->action(currentEntry);
+            for(int i = 1; i<10; i++){
+              settings->selectedIndex[i] = -1;
+            }
+          }
+        }else{
+          //Navigate down a level
+          populateTreeView = 1;
+          settings->selectedIndex[currentLevel+1] = 0;
+          //updateComponent(entriesTreeView, 0);
+        }
+        break;
+
+      default:
+        break;
+    }
+
+  }
+
+  if (populateTreeView){
+    // Here we asume the tree view always has data to fill
+    //Get current entry
+    char parentName[1024];
+    currentEntry = settings->entry;
+    if (currentEntry == NULL) return 1;
+    for (int i = 0; i<10; i++){
+      if (i == 9 || settings->selectedIndex[i+1] == -1) break;
+      for (int j = 0; j<settings->selectedIndex[i]; j++){
+        currentEntry = currentEntry->next;
+      }
+      debug("Current entry: %s", currentEntry->title);
+      sprintf(parentName, "-- %s --", currentEntry->title);
+      currentEntry = currentEntry->child;
+    }
+    debug("Final title: %s", parentName);
+    debug("Final child: %s", currentEntry->title);
+    if (currentEntry == NULL) return 1;
+    
+    Component * floatingWindow = (Component *) settings->floatingWindow;
+    Component * actualFloatingWindow = floatingWindow->children[0];
+    entriesTreeView = actualFloatingWindow->children[1];
+    Component * textCmp = actualFloatingWindow->children[0];
+    insertString(parentName, &(textCmp->text_properties.content));
+    updateComponent(entriesTreeView, 0);
+    updateComponent(textCmp, 1);
+
+    //Populate treeview
+    // Clear tree view
+    TreeViewElement * parentElement = entriesTreeView->treeview_properties.child;
+    if (entriesTreeView->treeview_properties.child != NULL){
+      clearTreeViewElements(entriesTreeView);
+      parentElement = NULL;
+      entriesTreeView->treeview_properties.child = NULL;
+    }
+    
+    //entriesTreeView->treeview_properties.child = element;
+    //parentElement = element;
+    TreeViewElement * element = NULL;
+    while(currentEntry != NULL){
+      // Add one entry
+      element = newTreeViewElement(parentElement, false);
+      if (entriesTreeView->treeview_properties.child == NULL){
+        entriesTreeView->treeview_properties.child = element;
+        entriesTreeView->treeview_properties.selectedElement = element;
+      }
+      element->data = malloc(sizeof(DropDownEntry*));
+      *((DropDownEntry**) element->data) = currentEntry;
+      char auxName[1024];
+      if (currentEntry->child != NULL){
+        sprintf(auxName, "󰉋 %s", currentEntry->title);
+      }else{
+        sprintf(auxName, "%s", currentEntry->title);
+      }
+      addStringToTable(auxName, &element->texts);
+
+      parentElement = element;
+      currentEntry = currentEntry->next;
+    }
+    entriesTreeView->treeview_properties.selectedElement = entriesTreeView->treeview_properties.child;
+
+  }
+  return 1;
+
+}
+
+//**************************************************************
+//            Top Menu Action Functions
+//**************************************************************
+void importSTLAction(DropDownEntry * ddEntry){
+  showImportSTLWindow();
+}
+
 /*Function that imports a new object to the scene
  * uri: path to the object
  * format: 0 stl*/
@@ -2061,6 +2342,7 @@ void loadNewObject(char * uri, int format){
     createdObject->visible = 1;
     createdObject->overlay = 0;
   }
+
 
 
   debug("Object created: %d", createdObject);
@@ -2086,9 +2368,29 @@ void loadNewObject(char * uri, int format){
     objectTreeView->treeview_properties.child = treeViewElem;
   }
 
-  addStringToTable("Object", &(treeViewElem->texts));
+  //Get the file name
+  char objectName[1024];
+  int nameStartIndex = 0;
+  int nameEndIndex = 0;
+  int uriLen = strlen(uri);
+  for (int i = uriLen; i>0; i--){
+    if(uri[i] == '.'){
+      nameEndIndex = i;
+    }
+    if(uri[i] == '/'){
+      break;
+    }
+     nameStartIndex = i;
+  }
+
+  strncpy(objectName, uri + nameStartIndex, nameEndIndex - nameStartIndex);
+
+
+  addStringToTable(objectName, &(treeViewElem->texts));
   treeViewElem->data = createdObject;
   objectTreeView->treeview_properties.selectedElement = treeViewElem;
+  selectedTreeElem = treeViewElem;
+  selectedObject = createdObject;
 
   //Udate the tree view to add this new item
   updateComponent(objectTreeView, 0);
@@ -2349,7 +2651,7 @@ Component * createFloatingWindow(){
   floatWindow->border = 0;
   floatWindow->padding = 0;
   floatWindow->parent = floatWindow;
-  floatWindow->container_properties.transparent = 0;
+  floatWindow->container_properties.transparent = 1;
   
   floatWindow->childCount = 1;
   floatWindow->children = malloc(sizeof(Component *) * 1);
@@ -2396,6 +2698,10 @@ int main() {
 
   printf("\033[2J");
   while (1) {
+    if (resize_pending){
+      resize_pending = 0;
+      handle_resize(0);
+    }
     if (handleInput())
       break;
     // viewport.render_settings->active_camera = myCam;
@@ -2501,8 +2807,41 @@ void initUI() {
   child->autoWidth = 2;
   child->backgroundColor = BG_COLOR;
   child->border = 1;
+  child->padding = 1;
 
   parentComponent.children[2] = child;
+
+  Component * topBarMenu = newDropDownMenu(child);
+  topMenu = topBarMenu;
+  topBarMenu->topToTopOf = child;
+  topBarMenu->bottomToTopOf = child;
+  topBarMenu->startToStartOf = child;
+  topBarMenu->endToEndOf = child;
+
+  topBarMenu->autoWidth = 2;
+  topBarMenu->autoHeight = 2;
+  insertString("hl) Navigate   \u21B5) Open Menu", &topBarMenu->actionHint);
+  topBarMenu->onKeyPress = handleDropDownInput;
+  child->childCount = 1;
+  child->children = malloc(sizeof(Component)*child->childCount);
+  child->children[0] = topBarMenu;
+
+
+  DropDownEntry * fileTab = newDropDownEntry(topBarMenu, NULL, " File ");
+  newDropDownEntry(topBarMenu, fileTab, "Save");
+  newDropDownEntry(topBarMenu, fileTab, "Safe as");
+  newDropDownEntry(topBarMenu, fileTab, "Open");
+  DropDownEntry * objTab = newDropDownEntry(topBarMenu, NULL, " Objects ");
+  DropDownEntry * newObjTab = newDropDownEntry(topBarMenu, objTab, "New");
+  //newDropDownEntry(topBarMenu, newObjTab, "Cube");
+  //newDropDownEntry(topBarMenu, newObjTab, "Plane");
+  //newDropDownEntry(topBarMenu, newObjTab, "Sphere");
+  //newDropDownEntry(topBarMenu, newObjTab, "Light");
+  DropDownEntry * importSTLEntry = newDropDownEntry(topBarMenu, objTab, "Import STL");
+  importSTLEntry->action = importSTLAction;
+  
+  DropDownEntry * tab3 = newDropDownEntry(topBarMenu, NULL, " tab 3 ");
+  newDropDownEntry(topBarMenu, tab3, "Test c");
 
   /*Object container*/
   child = newContainerCmp(&parentComponent);
@@ -2761,7 +3100,8 @@ void initUI() {
   matCont->children[0] = text1;
 
   objectManagerComponent = objectContainer;
-  focusComponent = objectContainer->children[0];
+  focusComponent = objectManagerComponent;
+  focusComponent->borderColor = BORDER_SELECTED;
 
   // updateComponent(&parentComponent, 1);
   addComponentToTable(&parentComponent, &cmpsToUpdate);
@@ -2976,11 +3316,24 @@ void updateAxis(){
   }
 }
 
+void handle_resize_cb(int sig) {
+    (void)sig;
+    resize_pending = 1; // Async-signal-safe
+}
+
+void setup_resize_handler(void) {
+    struct sigaction sa;
+    sa.sa_handler = handle_resize_cb;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART; // Restarts interrupted syscalls like read()
+    sigaction(SIGWINCH, &sa, NULL);
+}
+
 void prepareTerminal() {
   // Swaps buffer
-  printf("\033[?1049h");
+  //printf("\033[?1049h");
   fflush(stdout);
-  printf("\033[?25l");
+  //printf("\033[?25l");
   fflush(stdout);
 
   // Enable raw input mode
@@ -2990,8 +3343,10 @@ void prepareTerminal() {
   set_nonblocking_mode();
 
   // Resize window handler
-  signal(SIGWINCH, handle_resize);
+  //signal(SIGWINCH, handle_resize_cb);
+  setup_resize_handler();
 }
+
 
 void handle_resize(int a) {
   debug("Resizing window");
@@ -3026,7 +3381,16 @@ void updateComponent(Component *component, int resize) {
   }
   markComponentUpdated(component);
   // Add component to updated list
-  addComponentToTable(component, &cmpsToUpdate);
+  int cmpPresent = 0;
+  for(int i = 0; i< cmpsToUpdate.length; i++){
+    if(cmpsToUpdate.table[i] == component){
+      cmpPresent++;
+      break;
+    }
+  }
+  if (cmpPresent == 0){
+    addComponentToTable(component, &cmpsToUpdate);
+  }
 }
 
 void markComponentUpdated(Component *component) {
@@ -3145,7 +3509,30 @@ int handleInput() {
   return 0;
 }
 
-void closeProgram() { restoreTerminal(); }
+void closeProgram() { 
+  //Clean UI
+  for (int i = 0; i<bufferStackLength; i++){
+    deleteBufferStackComponent(bufferStack[0]);
+  }
+
+  ObjectListNode * current = getAllObjects();
+  ObjectListNode * next = NULL;
+  while(current != NULL){
+    next = current->next;
+    if(current->object.tipo == Malla){
+      free(current->object.p_malla);
+    }
+    if(current->object.material != NULL){
+      free(current->object.material);
+    }
+    free(current);
+    current = next;
+  }
+
+  //Free the viewports buffers
+
+  restoreTerminal(); 
+}
 
 void get_terminal_size(int *rows, int *cols) {
   struct winsize w;
@@ -3182,6 +3569,9 @@ void drawComponent(Component *component, Component *parent, int forceDraw) {
     break;
   case settings_t:
     drawSettingsComponent(component, forceDraw);
+    break;
+  case dd_menu_t:
+    drawDrowDownMenu(component, forceDraw);
   }
 }
 
@@ -3379,6 +3769,7 @@ void drawTabView(Component *component, Component *parent, int forceDraw) {
 
     int aux_x = start_x;
     int aux_y = start_y;
+    
     int arrowLengthStart = strlen(component->tabview_properties.iconStart);
     int arrowLengthEnd = strlen(component->tabview_properties.iconEnd);
 
@@ -3741,6 +4132,14 @@ void drawTreeView(Component *component, int forceDraw) {
 
   component->global_x = component->parent->global_x + component->x;
   component->global_y = component->parent->global_y + component->y;
+  drawBox(component->global_x,
+      component->global_y,
+      component->real_height, 
+      component->real_width,
+      0,
+      component->parent->backgroundColor,
+      component->parent->backgroundColor,
+      component);
   debug("Parent local coords: %dx %dy", component->parent->x,
         component->parent->y);
   debug("Parent global coords: %dx %dy", component->parent->global_x,
@@ -3993,9 +4392,12 @@ void drawSettingsComponent(Component *component, int forceDraw) {
     if(text_len > 0) text[text_len] = ' ';
     if (textComponent == NULL){
       textComponent = newTextComponent(text, component);
+      currentRowElement->textComponent = textComponent;
+
     }else{
       if(textComponent->text_properties.content != NULL){
         free(textComponent->text_properties.content);
+        textComponent->text_properties.content = NULL;
       }
       //textComponent->text_properties.content = text;
       insertString(text, &(textComponent->text_properties.content));
@@ -4337,6 +4739,154 @@ void drawNumberInputSetting(Component * component, SettingsElement * currentRowE
 
 }
 
+void drawDrowDownMenu(Component *component, int forceDraw) {
+  debug("Drawing DropDownMenu");
+  if (component->isUpdated == 0){
+    if (forceDraw) printBuffer(component);
+    return;
+  }
+  component->isUpdated = 0;
+  clearPrintBuffer(component);
+  
+  DropDownMenu * menuSettings = &component->dd_menu_properties;
+  DropDownEntry * currentEntry = menuSettings->entry;
+  Component * parent = component->parent;
+  char * leftArrow = "<";
+  char * rightArrow = ">";
+  // Root level drawed only when
+  // - Current level is root level
+  // - Last level was root level
+  if (menuSettings->selectedIndex[1] == -1 ||
+      menuSettings->oldSelectedIndex[1] == -1){
+    //Draw the root level
+    // Update the global coordinates
+    component->global_x = component->x + parent->global_x;
+    component->global_y = component->y + parent->global_y;
+    Color bgColor;
+    Color fwColor;
+
+    int start_x = component->x + parent->global_x + 1;
+    int start_y = component->y + parent->global_y + 1;
+
+    int aux_x = start_x;
+    int aux_y = start_y;
+    
+    int arrowLengthStart = getStringColumnWidth(leftArrow);
+    int arrowLengthEnd = getStringColumnWidth(rightArrow);
+
+    int offset = menuSettings->offset;
+    int max_tab_sapce =
+        component->real_width - arrowLengthEnd - arrowLengthStart;
+    /*Calculates the offset to show the selected tab*/
+    int auxOffset = 0;
+    int tabIndex = 0;
+    while (currentEntry != NULL){
+      if (tabIndex != menuSettings->selectedIndex[0]){
+        auxOffset += getStringColumnWidth(currentEntry->title);
+      }else{
+        int len_tab = getStringColumnWidth(currentEntry->title);
+        // If start of selected tab is less than offset, adjust offset
+        if (auxOffset < offset) {
+          offset = auxOffset;
+        }
+        // If end of selected tab is more than end, adjust offset
+        else if (len_tab + auxOffset > max_tab_sapce + offset) {
+          offset = auxOffset + len_tab - max_tab_sapce;
+        }
+
+      }
+      currentEntry = currentEntry->next;
+      tabIndex++;
+    }
+    menuSettings->offset = offset;
+
+    // Draw the first right icon
+    if (offset > 0){
+      debug("Drawing first icon at %d %d", aux_x, aux_y);
+      printText(aux_x, aux_y, leftArrow,
+                menuSettings->colors[2],
+                menuSettings->colors[3],
+                component);
+      aux_x += arrowLengthStart;
+    }
+
+    // Draw the actual tabs
+    debug("Drawing tabs");
+    tabIndex = 0;
+    currentEntry = menuSettings->entry;
+    while(currentEntry != NULL){
+      int max_titleLength = start_x + component->real_width - aux_x - arrowLengthEnd;
+      int titleLengthCols = getStringColumnWidth(currentEntry->title);
+
+      auxOffset = 0;
+      if (offset > 0) {
+        if (offset <= titleLengthCols) {
+          auxOffset = offset;
+        }
+        offset -= titleLengthCols;
+      }
+
+      titleLengthCols = max_titleLength >= (titleLengthCols - auxOffset)
+                        ? (titleLengthCols - auxOffset)
+                        : max_titleLength;
+      int titleLengthBytes = getStringColumnIndex(currentEntry->title, titleLengthCols);
+      char *title = malloc(sizeof(char) * (titleLengthBytes+1));
+      debug(".. titleLengthCols: %d", titleLengthCols);
+      debug(".. titleLengthBytes: %d", titleLengthBytes);
+      //getStringColumnIndex(char *str, int target_col)
+
+      if (titleLengthCols > 0) {
+        strncpy(title,
+                currentEntry->title + auxOffset,
+                getStringColumnIndex(currentEntry->title, titleLengthCols));
+        title[titleLengthBytes] = '\0';
+        // title[titleLength + auxOffset] = '\0';
+      }
+
+      if (tabIndex == menuSettings->selectedIndex[0] && menuSettings->focused == 1) {
+        bgColor = menuSettings->colors[0];
+        fwColor = menuSettings->colors[1];
+      } else {
+        bgColor = menuSettings->colors[2];
+        fwColor = menuSettings->colors[3];
+      }
+      if (offset < 1) {
+        debug(".. Drawing tab %s at %d %d", currentEntry->title, aux_x, aux_y);
+        printText(aux_x, aux_y, title, bgColor, fwColor, component);
+        aux_x += titleLengthCols;
+        debug("Aux_x: %d", aux_x);
+      }
+      free(title);
+
+      if (aux_x == (start_x + component->real_width - arrowLengthEnd))
+        break;
+      if (currentEntry->next == NULL) break;
+      currentEntry = currentEntry->next;
+      tabIndex++;
+    }
+
+    int leftTabToDraw =
+        start_x + component->real_width - arrowLengthEnd - aux_x;
+    for (int i = 0; i < leftTabToDraw; i++) {
+      printText(aux_x, start_y, " ", menuSettings->colors[2],
+                menuSettings->colors[3],
+                component);
+      aux_x++;
+    }
+
+    // Draw the final arrow
+    if (currentEntry->next != NULL){
+      aux_x = start_x + component->real_width - arrowLengthEnd;
+      printText(aux_x, aux_y, rightArrow,
+                menuSettings->colors[2],
+                menuSettings->colors[3],
+                component);
+    }
+  }
+
+  //Next levels are handeled on the input processing
+  printBuffer(component);
+}
 
 void drawUI() {
   updateAxis();
@@ -4504,7 +5054,7 @@ int calculateHintMessages(Component * component, StringTable * modeHint, StringT
       }
     }
     if (focusComponent == NULL){
-      insertString("1) Viewport    2) Object Manager", &(modeHintsComponent->text_properties.content));
+      insertString("1) Top Menu    2) Viewport    3) Object Manager", &(modeHintsComponent->text_properties.content));
       //modeHintsComponent->text_properties.content = "1) Viewport    2) Object Manager";
     }else{
       sprintf(modeHintsString, "%s  ESC) Exit window focus", modeHintsString);
@@ -5208,6 +5758,7 @@ Component *newContainer(Component * parent) {
   cont->parent = parent;
   cont->extraData = NULL;
   cont->borderColor = BORDER_COLOR;
+  cont->children = NULL;
 
   return cont;
 }
@@ -5362,6 +5913,7 @@ Component * newSettingsComponent(Component * parent) {
   cmp->settings_properties.offset = 0;
   cmp->settings_properties.focusElementIndex = 0;
   cmp->settings_properties.fieldUpdated = NULL;
+  cmp->settings_properties.editing = 0;
 
   cmp->settings_properties.child = NULL;
   cmp->border = 0;
@@ -5441,6 +5993,75 @@ SettingsElement * newSettingsList(char * title, char * hintMessage, SettingsElem
 
   return element;
 }
+
+Component * newDropDownMenu(Component * parent) {
+  Component *cmp = newContainer(parent);
+  cmp->component_type = dd_menu_t;
+  cmp->dd_menu_properties.nColors = 8;
+  cmp->dd_menu_properties.colors = malloc(sizeof(Color) * 8);
+  cmp->dd_menu_properties.colors[0] = BG_COLOR_HIGHLIGHT;
+  cmp->dd_menu_properties.colors[1] = FONT_COLOR_HIGHLIGHT;
+  cmp->dd_menu_properties.colors[2] = BG_3_COLOR;
+  cmp->dd_menu_properties.colors[3] = FONT_2_COLOR;
+  cmp->dd_menu_properties.colors[4] = BG_2_COLOR;
+  cmp->dd_menu_properties.colors[5] = FONT_2_COLOR;
+  cmp->dd_menu_properties.colors[6] = BG_COLOR;
+  cmp->dd_menu_properties.colors[7] = FONT_2_COLOR;
+  cmp->dd_menu_properties.entry = 0;
+  cmp->dd_menu_properties.floatingWindow = NULL;
+  cmp->dd_menu_properties.offset= 0;
+  cmp->dd_menu_properties.selectedIndex[0] = 0;
+  cmp->dd_menu_properties.selectedIndex[1] = -1;
+  cmp->dd_menu_properties.focused = 0;
+  cmp->dd_menu_properties.oldSelectedIndex[0] = -1;
+  cmp->dd_menu_properties.oldSelectedIndex[1] = -1;
+  for(int i = 1; i<10; i++){
+    cmp->dd_menu_properties.selectedIndex[i] = -1;
+  }
+
+
+  cmp->border = 0;
+  cmp->isUpdated = 3;
+
+
+  return cmp;
+}
+
+DropDownEntry * newDropDownEntry(Component * parentComponent, DropDownEntry * parentEntry, char * title){
+  debug("New dropDown entry");
+  DropDownMenu * menu_settings = &parentComponent->dd_menu_properties;
+
+  //Create the drop down menu entry
+  DropDownEntry * entry = malloc(sizeof(DropDownEntry));
+  entry->next = NULL;
+  entry->child = NULL;
+  entry->action = NULL;
+  entry->title = NULL;
+  insertString(title, &entry->title);
+
+  //Find the last entry of the parent
+  DropDownEntry * auxEntry = NULL;
+  if (parentEntry == NULL){
+    if (menu_settings->entry == NULL){
+      menu_settings->entry = entry;
+      return entry;
+    }
+    auxEntry = menu_settings->entry;
+  }else{
+    auxEntry = parentEntry->child;
+  }
+  while(auxEntry != NULL && auxEntry->next != NULL){
+    auxEntry = auxEntry->next;
+  }
+  //Insert the entry
+  if (auxEntry != NULL){
+    auxEntry->next = entry;
+  }else{
+    parentEntry->child = entry;
+  }
+  return entry;
+}
+
 /*Creates new color based on an Hex string*/
 Color *newColor(uint8_t r, uint8_t g, uint8_t b) {
   Color *retPtr = malloc(sizeof(Color));
@@ -5721,6 +6342,95 @@ void focusBuffer(Component * rootComponent){
 
 }
 
+void focusCmp(Component * cmp){
+  debug("Focusing component %d", cmp);
+  //Get if it descends from one of the main components
+  Component * mainComponent = NULL;
+  Component * mainLastComponent = NULL;
+  Component * auxComponent = cmp;
+
+  while(auxComponent != NULL && auxComponent != auxComponent->parent){
+    if(auxComponent == topMenu ||
+        auxComponent == objectManagerComponent ||
+        auxComponent == viewport)
+    {
+        mainComponent = auxComponent;
+        break;
+    }
+    auxComponent = auxComponent->parent;
+  };
+
+  auxComponent = focusComponent;
+  while(auxComponent != NULL && auxComponent != auxComponent->parent){
+    if(auxComponent == topMenu ||
+        auxComponent == objectManagerComponent ||
+        auxComponent == viewport)
+    {
+        mainLastComponent = auxComponent;
+        break;
+    }
+    auxComponent = auxComponent->parent;
+  }
+
+
+  if (mainLastComponent != NULL){
+    //It's a main component
+    //Set the border color to normal
+    if(mainLastComponent == topMenu){
+      debug("Last cmp was TopMenu");
+      topMenu->parent->borderColor = BORDER_COLOR;
+      topMenu->dd_menu_properties.focused = 0;
+      updateComponent(topMenu->parent, 0);
+    }else if(mainLastComponent == viewport){
+      debug("Last cmp was Viewport");
+      viewport->parent->borderColor = BORDER_COLOR;
+      updateComponent(viewport->parent, 0);
+    }else{
+      debug("Last cmp was ObjectManager");
+      objectManagerComponent->borderColor = BORDER_COLOR;
+      Component * objTreeView = objectManagerComponent->children[0]->children[0]->children[0];
+      objectManagerData->lastSelectedElement = objTreeView->treeview_properties.selectedElement;
+      objTreeView->treeview_properties.selectedElement = NULL;
+      selectedObject = NULL;
+      updateComponent(objectManagerComponent, 0);
+      updateComponent(viewport, 0);
+    }
+  }
+
+  if (mainComponent != NULL){
+    //It's a main component
+    //Set the border color to focus and the focus component
+    if(mainComponent == topMenu){
+      debug("New cmp is TopMenu");
+      topMenu->parent->borderColor = BORDER_SELECTED;
+      topMenu->dd_menu_properties.focused = 1;
+      updateComponent(topMenu->parent, 0);
+    }else if(mainComponent == viewport){
+      debug("New cmp is Viewport");
+      viewport->parent->borderColor = BORDER_SELECTED;
+      updateComponent(viewport->parent, 0);
+    }else{
+      debug("New cmp is ObjectManager");
+      objectManagerComponent->borderColor = BORDER_SELECTED;
+      debug("Last selected Item: %d", objectManagerData->lastSelectedElement);
+        if (objectManagerData->lastSelectedElement != NULL){
+        selectedObject = objectManagerData->lastSelectedElement->data;
+        selectedTreeElem = objectManagerData->lastSelectedElement;
+        objectTreeView->treeview_properties.selectedElement = selectedTreeElem;
+      }
+      calculateHintsObjectManager();
+      updateComponent(viewport, 0);
+      updateComponent(objectManagerComponent, 0);
+    }
+    focusComponent = mainComponent;
+  }else{
+    focusComponent = cmp;
+  }
+
+  //if(mainComponent != NULL) focusBuffer(getRootComponent(cmp));
+
+}
+
 int findBufferStackIndex(Component * rootComponent){
   int rootPosition = -1;
   for (int i = 0; i<bufferStackLength; i++){
@@ -5758,7 +6468,9 @@ void deleteBufferStackComponent(Component * rootComponent){
   //  focusComponent = bufferStack[0];
   //}
 
-  deleteComponent(rootComponent); 
+  if (rootComponent != &parentComponent){
+    deleteComponent(rootComponent); 
+  }
   redrawBuffers = 1;
 
 }
@@ -5782,9 +6494,43 @@ void deleteComponent(Component * component){
 
   //Per object type free
   //container_t, viewport_t, tabview_t, text_t, treeview_t, settings_t
+  debug("Deleting component");
   switch(component->component_type){
     case container_t:
+      break;
     case viewport_t:
+      debug("Deleting data from viewport");
+      ViewportSettings * viewport_settings = component->viewport_properties.vp_settings;
+      if (viewport_settings->pixel_data_buffer != NULL &&
+        *(viewport_settings->pixel_data_buffer) != NULL){
+        free(*(viewport_settings->pixel_data_buffer));
+      }
+      if (viewport_settings->gpu_frame_buffer != NULL &&
+          *(viewport_settings->gpu_frame_buffer) != NULL){
+        free(*(viewport_settings->gpu_frame_buffer));
+      }
+      free(viewport_settings->pixel_data_buffer);
+      free(viewport_settings->gpu_frame_buffer);
+
+      // Also clear objets
+      ObjectListNode * current = viewport_settings->scene_objects;
+      ObjectListNode * next = NULL;
+      while(current != NULL){
+        next = current->next;
+        if(current->object.tipo == Malla){
+          free(current->object.p_malla);
+        }
+        if (current->object.material != NULL){
+          free(current->object.material);
+        }
+        free(current);
+        current = next;
+      }
+
+      //Clear viewport window
+      //free(viewport_settings->window);
+      free(component->viewport_properties.vp_settings);
+      
       break;
     case tabview_t:
       clearStringTable(&(component->tabview_properties.tabTitles));
@@ -5799,13 +6545,16 @@ void deleteComponent(Component * component){
 
     case treeview_t:
       clearTreeViewElements(component);
+      free(component->treeview_properties.colors);
       break;
 
     case settings_t:
+      debug("Deleting settings component");
       SettingsElement * settingElement = component->settings_properties.child;
       while (settingElement != NULL){
         if (settingElement->previousElement!=NULL){
           free(settingElement->previousElement);
+          settingElement->previousElement = NULL;
         }
         //Free text component
         if (settingElement->textComponent != NULL){
@@ -5813,7 +6562,10 @@ void deleteComponent(Component * component){
         }
         switch(settingElement->fieldType){
           case line_text_s:
+            debug("Freeing text content %s", settingElement->line_text_data.textContent);
             free(settingElement->line_text_data.textContent);
+            settingElement->line_text_data.textContent = NULL;
+            debug("%d", settingElement->line_text_data.textContent);
             break;
           case list_s:
             if(settingElement->list_data.hintMessage != NULL){
@@ -5828,16 +6580,22 @@ void deleteComponent(Component * component){
         if (settingElement->nextElement != NULL){
           settingElement = settingElement->nextElement;
           free(settingElement->previousElement);
+          settingElement->previousElement = NULL;
         }else{
           free(settingElement);
           break;
         }
       }
+      free(component->settings_properties.colors);
   }
 
   //Remove the children
   for (int i = 0; i<component->childCount; i++){
     deleteComponent(component->children[i]);
+  }
+
+  if (component->children != NULL){
+    free(component->children);
   }
 
   //Remove the actual component
