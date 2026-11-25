@@ -471,12 +471,19 @@ int handleObjectPropertiesKeyPress(Component * component, char keypress){
   if (component->isVisible == 0){
     return 0;
   }
-  switch(keypress){
-  }
+
   int returnValue = handleSettingInput(component, keypress);
+  switch(keypress){
+    case '\n':
+    case 27:
+      //Calculates the command hint
+      calculateHintsObjectManager();
+      break;
+     
+    default:
+      break;
+  }
   
-  //Calculates the command hint
-  calculateHintsObjectManager();
 
   return returnValue;
 }
@@ -895,12 +902,12 @@ int handleTreeViewInput(Component *component, char keypress) {
   
   //debug("New selected element: %s", component->treeview_properties.selectedElement->texts.table[2]);
   if (updateThisCMP) {
-    updateComponent(component->parent, 0);
+    updateComponent(component, 0);
     debug("New selected element: %d", component->treeview_properties.selectedElement);
   }
   if(redrawWholeComponent){
     //Mark all elements as updated
-    updateComponent(component->parent, 1);
+    updateComponent(component, 0);
     TreeViewElement * current = component->treeview_properties.child;
     while(current != NULL){
       //current->isUpdated = 1;
@@ -919,7 +926,7 @@ int handleTreeViewInput(Component *component, char keypress) {
   }
 
   //Calculates the command hints
-  calculateHintsObjectManager();
+  //calculateHintsObjectManager();
 
   // component->isUpdated = 1;
   if (updateThisCMP) updateComponent(component, 0);
@@ -1690,26 +1697,28 @@ int handleSettingInput(Component *component, char keypress) {
     switch(keypress){
       case 'j':
         //Go down
+        nextSettingElement = nextSettingElement->nextElement;
         while(nextSettingElement != NULL){
-          nextSettingElement = nextSettingElement->nextElement;
           offset++;
           if (nextSettingElement != NULL && nextSettingElement->fieldType != title_s){
             settings->focusElement = nextSettingElement;
             settings->focusElementIndex += offset;
             break;
           }
+          nextSettingElement = nextSettingElement->nextElement;
         }
         break;
       case 'k':
         //Go up
+        nextSettingElement = nextSettingElement->previousElement;
         while(nextSettingElement != NULL ){
-          nextSettingElement = nextSettingElement->previousElement;
-          offset--;
+          offset++;
           if (nextSettingElement != NULL && nextSettingElement->fieldType != title_s){
             settings->focusElement = nextSettingElement;
             settings->focusElementIndex -= offset;
             break;
           }
+          nextSettingElement = nextSettingElement->previousElement;
         }
         break;
       case '\n':
@@ -2760,8 +2769,10 @@ void initUI() {
   actionHintsComponent->parent = child;
   text->topToTopOf = child;
   text->startToStartOf = child;
-  //text->autoWidth = 2;
-  //text->autoHeight = 2;
+  text->endToEndOf = child;
+  text->bottomToBottomOf = child;
+  text->autoWidth = 2;
+  text->autoHeight = 2;
   //text->height = 5;
   text->margin = 0;
   text->border = 0;
@@ -2788,8 +2799,10 @@ void initUI() {
   commandHintComponent = text3;
   text3->parent = child;
   text3->topToTopOf = child;
-  //text->bottomToBottomOf = child;
-  //text->endToEndOf = child;
+  text3->bottomToBottomOf = child;
+  text3->endToEndOf = child;
+  text3->autoWidth = 2;
+  text3->autoHeight = 2;
   text3->startToStartOf = child;
   text3->text_properties.bgColor = BG_2_COLOR;
   child->childCount = 1;
@@ -2871,20 +2884,25 @@ void initUI() {
   child->autoHeight = 0;
   child->backgroundColor = BG_2_COLOR;
   child->border = 0;
+  parentComponent.children[4] = child;
+
+  //Component * modeParent = newContainerCmp(child);
 
   Component * text2 = newTextComponent("Modes", child);
   modeHintsComponent = text2;
   text2->parent = child;
   text2->topToTopOf = child;
-  //text->bottomToBottomOf = child;
-  //text->endToEndOf = child;
+  text2->bottomToBottomOf = child;
+  text2->endToEndOf = child;
   text2->startToStartOf = child;
-  text2->text_properties.bgColor = BG_2_COLOR;
+  text2->text_properties.bgColor = BG_COLOR;
+  text2->autoWidth = 2;
+  text2->autoHeight = 2;
   child->childCount = 1;
   child->children = malloc(sizeof(Component*));
   child->children[0] = text2;
 
-  parentComponent.children[4] = child;
+
 
   /*Viewport container*/
   child = newContainerCmp(&parentComponent);
@@ -3377,6 +3395,12 @@ void updateComponent(Component *component, int resize) {
          auxBuffIdex < lowerBufferToUpdate)){
       debug("Marking component as updated on buffer %d", auxBuffIdex);
       lowerBufferToUpdate = auxBuffIdex;
+    }
+
+    if(component->component_type == text_t){
+      debug("Marking text component as resized: %d, p - %d", component, component->parent);
+      updateComponent(component->parent, 0);
+      markComponentResized(component);
     }
   }
   markComponentUpdated(component);
@@ -3898,16 +3922,18 @@ void drawTabView(Component *component, Component *parent, int forceDraw) {
 /*Function that draws a text component*/
 void drawTextComponent(Component *component, int forceDraw) {
   debug("Drawing text component");
-  int updated = 1;
+  int updated = 0;
   if (component->isUpdated != 0) {
-    updated = 0;
+    component->isUpdated = 0;
+    updated = 1;
     clearPrintBuffer(component);
     component->isUpdated--;
     debug("Printing text %s in text of size %dx %dy. Len: %d",
           component->text_properties.content, component->real_width,
           component->real_height, strlen(component->text_properties.content));
     char *stringToPrint = component->text_properties.content;
-    char *finalString = malloc(sizeof(char) * (strlen(stringToPrint) * 2) + 1);
+    int maxStrSize = (strlen(stringToPrint) * 4*2) + 10;
+    char *finalString = malloc(sizeof(char) * maxStrSize);
     strcpy(finalString, "");
     debug("Final string: %s", finalString);
     char *wordToPrint = malloc(sizeof(char) * (strlen(stringToPrint) +1));
@@ -3965,6 +3991,7 @@ void drawTextComponent(Component *component, int forceDraw) {
         wordOffset++;
         if (stringToPrint[i] == 'm'){
           readingColor = 0;
+          currentColor[wordOffset] = '\0';
           strncat(finalString, currentColor, wordOffset);
           wordOffset = 0;
         }
@@ -4021,8 +4048,9 @@ void drawTextComponent(Component *component, int forceDraw) {
             break;
           } else {
             // If next line is available, store the word in next line
-            strcat(finalString, "\n");
+            strcat(finalString, "\n\0");
             if (printingColor){
+              debug("Inserting color %d into %d long string, max: %d", strlen(finalString), strlen(currentColor), maxStrSize);
               strcat(finalString, currentColor);
             }
             strncat(finalString, wordToPrint, wordOffset);
@@ -4355,9 +4383,11 @@ void drawTreeView(Component *component, int forceDraw) {
 
 void drawSettingsComponent(Component *component, int forceDraw) {
   if (component->isUpdated == 0){
+    debug("Drawing setting component from buffer");
     if (forceDraw) printBuffer(component);
     return;
   }
+  debug("Drawing setting component from scratch");
   component->isUpdated = 0;
   clearPrintBuffer(component);
   SettingsElement * currentRowElement = component->settings_properties.child;
@@ -4414,6 +4444,7 @@ void drawSettingsComponent(Component *component, int forceDraw) {
       textComponent->text_properties.textColor = component->settings_properties.colors[1];
       textComponent->text_properties.bgColor = component->settings_properties.colors[0];
     }
+    textComponent->isUpdated = 1;
     drawTextComponent(textComponent, 1);
     if (component->settings_properties.focusElement == currentRowElement &&
           component->settings_properties.editing == 1){
@@ -4907,6 +4938,10 @@ void drawUI() {
     for (int i = 0; i<bufferStackLength; i++){
       calculateComponentDimensions(bufferStack[i], bufferStack[i]);
     }
+    for (int i = 0; i < cmpsToUpdate.length; i++){
+      calculateComponentDimensions(cmpsToUpdate.table[i], cmpsToUpdate.table[i]->parent);
+    }
+
     //calculateComponentDimensions(&parentComponent, &parentComponent);
 
     
@@ -4948,6 +4983,7 @@ void drawUI() {
     debug("Drawing buffer %d (Regular)", lowerBufferToUpdate);
     for (int i = 0; i < cmpsToUpdate.length; i++){
       if (getRootComponent(cmpsToUpdate.table[i]) == bufferStack[lowerBufferToUpdate]){
+        debug("- Component %d", cmpsToUpdate.table[i]);
         drawComponent(cmpsToUpdate.table[i], cmpsToUpdate.table[i]->parent, 0);
       }
     }
@@ -5065,9 +5101,15 @@ int calculateHintMessages(Component * component, StringTable * modeHint, StringT
 
 
     // Mark components as updated and redraw all
-    updateComponent(actionHintsComponent->parent, 1);
-    updateComponent(modeHintsComponent->parent, 1);
-    updateComponent(commandHintComponent->parent, 1);
+    debug("Action hint: %d. Text: %s", actionHintsComponent, actionHintsComponent->text_properties.content);
+    debug("Mode hint: %d. Text: %s", modeHintsComponent, modeHintsComponent->text_properties.content);
+    debug("Command hint: %d. Text: %s", commandHintComponent, commandHintComponent->text_properties.content);
+	  //actionHintsComponent->parent->backgroundColor = (Color) {255.0f* rand()/(float) RAND_MAX, 255.0f*rand()/(float) RAND_MAX, 255.0f*rand()/(float) RAND_MAX};
+	  //modeHintsComponent->parent->backgroundColor = (Color) {255.0f* rand()/(float) RAND_MAX, 255.0f*rand()/(float) RAND_MAX, 255.0f*rand()/(float) RAND_MAX};
+	  //commandHintComponent->parent->backgroundColor = (Color) {255.0f* rand()/(float) RAND_MAX, 255.0f*rand()/(float) RAND_MAX, 255.0f*rand()/(float) RAND_MAX};
+    updateComponent(actionHintsComponent, 0);
+    updateComponent(modeHintsComponent, 0);
+    updateComponent(commandHintComponent, 0);
     free(actionHintString);
     free(modeHintsString);
     clearStringTable(&actionHints);
@@ -5123,7 +5165,16 @@ void preCalculateComponent(Component *component, Component *parent) {
   if (component->component_type == tabview_t) {
     component->paddingTop = component->tabview_properties.tabHeight;
   } else if (component->component_type == text_t) {
-    //calculateTextComponent(component);
+    /*if (parent->real_height != -1 && parent->real_height != -1){
+      debug("Pre calculating text component");
+      debug("Parent dims: %dx %dy", parent->real_height, parent->real_width);
+      //component->real_height = -1;
+      //component->real_width = -1;
+      //calculateComponentDimensionsWidth(component, parent);
+      //calculateComponentDimensionsHeight(component, parent);
+      //calculateComponentDimensions(component, parent);
+      calculateTextComponent(component);
+    }*/
   } else if (component->component_type == treeview_t) {
     preCalculateTreeViewComponent(component);
   }
@@ -5156,6 +5207,7 @@ void preCalculateTreeViewComponent(Component *component) {
 /*Function that pre calculates the text dimensions*/
 void calculateTextComponent(Component *component) {
   debug("Calculating text component size");
+  debug("Text: %s", component->text_properties.content);
   debug("H: %d, W: %d", component->real_height, component->real_width);
   /*IF fit content only width: width = calculated on draw
    *IF fit content only height: calculated on draw
@@ -5261,6 +5313,7 @@ void calculateTextComponent(Component *component) {
 
 /*Function that calculates component dimensions and populates its properties*/
 void calculateComponentDimensions(Component *component, Component *parent) {
+  debug("Calculando componente con id %d????", component);
   if (component->real_height != -1 && component->real_width != -1){
     return;
   }
@@ -5291,7 +5344,7 @@ void calculateComponentDimensions(Component *component, Component *parent) {
 void calculateComponentDimensionsHeight(Component *component,
                                         Component *parent) {
 
-  debug("Calculating component height of type %d id %d", component->component_type, component);
+  debug("Calculating component height of type %d id and parent %d", component->component_type, component);
   // Skips this one if it's position depends on his parent height and it's not
   // yet been calculated
   if (parent->real_height == 0 && (component->topToBottomOf == parent ||
@@ -5486,7 +5539,7 @@ void calculateComponentDimensionsWidth(Component *component,
                                        Component *parent) {
 
 
-  debug("Calculating component width of type %d id %d", component->component_type, parent);
+  debug("Calculating component width of type %d and parent id %d", component->component_type, parent);
   // Skips this one if it's position depends on his parent height and it's not
   // yet been calculated
   if (parent->real_width == 0 &&
@@ -5621,7 +5674,7 @@ void calculateComponentDimensionsWidth(Component *component,
       component->x = min_x;
 
       if (min_x == -1){
-        min_x = 0;
+        min_x = componentMarginStart;
       }
       if (max_x == -1){
         max_x = min_x + component->parent->real_width - componentMarginEnd;
@@ -5635,9 +5688,9 @@ void calculateComponentDimensionsWidth(Component *component,
 
       calculateTextComponent(component);
       component->real_height = -1;
-      if (component->real_width < (max_x - min_x)){
-        max_x = min_x + component->real_width;
-      }
+      //if (component->real_width < (max_x - min_x)){
+      //  max_x = min_x + component->real_width;
+      //}
 
       // Both are deffined, we get the middle point (or biased)
       float auxBias = component->xBias != -1 ? component->xBias * 2 : 1;
@@ -5657,7 +5710,9 @@ void calculateComponentDimensionsWidth(Component *component,
   // None of them deffined: Stick to top //Already did at top
 
   // Depending on the mode, we calculate the height and position of the object
-  if (component->autoWidth == 0 || component->autoWidth == 1) {
+  if (component->autoWidth == 0 || (component->autoWidth == 1 && component->component_type != text_t)) {
+    debug("Auto width set to %d", component->autoWidth);
+    debug("Max: %d, Min: %d", max_x, min_x);
     // Top not deffined -> stick to bottom
     if (min_x == -1) {
       // max_y -= componentMarginTop;
@@ -6338,7 +6393,10 @@ void focusBuffer(Component * rootComponent){
   focusComponent = rootComponent;
 
   //Do something here for forcing a draw
-  redrawBuffers = 1;
+  if (rootComponent != bufferStack[bufferStackLength-1]){
+    debug("Focus buffer forced a redraw");
+    redrawBuffers = 1;
+  }
 
 }
 

@@ -90,6 +90,7 @@ void debug(char *  msg, ...){
 		//vfprintf(FILE *, const char *, struct __va_list_tag *)
 		vfprintf(debugFile, msg, argPtr);
 		fprintf(debugFile, "\n");
+		fflush(debugFile);
 		//fclose(debugFile);
 		va_end(argPtr);
 	}
