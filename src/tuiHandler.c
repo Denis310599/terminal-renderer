@@ -2895,7 +2895,7 @@ void initUI() {
   text2->bottomToBottomOf = child;
   text2->endToEndOf = child;
   text2->startToStartOf = child;
-  text2->text_properties.bgColor = BG_COLOR;
+  text2->text_properties.bgColor = BG_2_COLOR;
   text2->autoWidth = 2;
   text2->autoHeight = 2;
   child->childCount = 1;
@@ -5071,7 +5071,7 @@ int calculateHintMessages(Component * component, StringTable * modeHint, StringT
 
     //Build the final string
     for (int i = 1; i < actionHints.length; i++){
-      if (i == 1){
+      if (i == 1 || strlen(actionHintString) == 0){
         sprintf(actionHintString, "%s", actionHints.table[i]);
       }else{
         sprintf(actionHintString, "%s  %s", actionHintString, actionHints.table[i]);
@@ -5093,7 +5093,11 @@ int calculateHintMessages(Component * component, StringTable * modeHint, StringT
       insertString("1) Top Menu    2) Viewport    3) Object Manager", &(modeHintsComponent->text_properties.content));
       //modeHintsComponent->text_properties.content = "1) Viewport    2) Object Manager";
     }else{
-      sprintf(modeHintsString, "%s  ESC) Exit window focus", modeHintsString);
+      if (strlen(modeHintsString) == 0){
+        sprintf(modeHintsString, "ESC) Exit window focus");
+      }else{
+        sprintf(modeHintsString, "%s  ESC) Exit window focus", modeHintsString);
+      }
       //modeHintsComponent->text_properties.content = modeHintsString;
       insertString(modeHintsString, &(modeHintsComponent->text_properties.content));
     }
