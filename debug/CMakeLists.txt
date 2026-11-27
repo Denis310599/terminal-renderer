@@ -17,13 +17,17 @@ target_include_directories(Renderer PUBLIC ../include)
 # Viewport
 add_library(Viewport ../src/viewport.c ../include/viewport.h)
 target_include_directories(Viewport PUBLIC ../include)
+
+# TuiHandler
+add_library(TuiHandler ../src/tuiHandler.c ../include/tuiHandler.h)
+target_include_directories(TuiHandler PUBLIC ../include)
 #target_link_libraries(terminal_renderer Viewport)
 
 #Compiling options
 #add_compile_options(-lm -pthread)
 
 #Add the executable
-add_executable(terminal_renderer ../src/tuiHandler.c
+add_executable(terminal_renderer ../src/main.c
 	../src/glad.c
 )
 
@@ -34,5 +38,6 @@ target_link_libraries(terminal_renderer ${PNG_LIBRARIES})
 #target_link_libraries(terminal_renderer OpenGL::GL)
 target_link_libraries(terminal_renderer Renderer)
 target_link_libraries(terminal_renderer Viewport)
+target_link_libraries(terminal_renderer TuiHandler)
 target_link_libraries(terminal_renderer m)
 target_link_libraries(terminal_renderer glfw)
