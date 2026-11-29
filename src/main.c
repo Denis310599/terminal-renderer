@@ -60,6 +60,11 @@ typedef struct {
   char * lastUri;
 } ImportStlWindowData;
 
+typedef struct {
+  int currentState; // 0 idle, 1 url
+  char * lastUri;
+} SaveOpenFileWindowData;
+
 
 /***************************************/
 /*        Function declaration         */
@@ -89,6 +94,7 @@ void free_scan_results(FileEntry *results, size_t count);
 int isFolder(char * path);
 
 void showImportSTLWindow();
+void showSaveOpenProjectWindow(int open);
 void scanAndFillDirectoryTreeView(char * path, Component * treeView);
 
 int handleObjectManajerKeyPress(Component *component, char keypress);
@@ -100,9 +106,16 @@ void calculateCommnandHintViewport();
 void focusCmp(Component * cmp);
 int handleImportSTLInput(Component * rootComponent, char keypress);
 void updateUrlInputFromTreeview(Component * treeView, SettingsElement * urlInput);
+int handleSaveFileInput(Component * rootComponent, char keypress);
 
 void importSTLAction(DropDownEntry * ddEntry);
+void saveFileAction(DropDownEntry * ddEntry);
+void saveAsFileAction(DropDownEntry * ddEntry);
+void openFileAction(DropDownEntry * ddEntry);
 
+/***************************************/
+/*        Variable declaration         */
+/***************************************/
 Component *focusComponent;
 Component *viewport;
 Component * topMenu;
@@ -117,8 +130,12 @@ Component * commandHintComponent;
 ObjectManagerData * objectManagerData;
 Object * axisObjects[12];
 Component * importSTLWindow = NULL;
+Component * saveOpenFileWindow = NULL;
 
 
+/***************************************/
+/*        Main loop                    */
+/***************************************/
 int main() {
   DEBUG = 1;
   initUI();
@@ -145,6 +162,9 @@ int main() {
   }
 }
 
+/***************************************/
+/*          Handler deffinitions       */
+/***************************************/
 /*Handler deffinition*/
 int handleObjectPropertiesKeyPress(Component * component, char keypress){
   if (component->isVisible == 0){
@@ -1318,6 +1338,119 @@ int handleImportSTLInput(Component * rootComponent, char keypress){
   return keyHandled;
 }
 
+int handleSaveFileInput(Component * rootComponent, char keypress){
+  debug("Handling keypress on ImportSTL. Input: %c", keypress);
+  int keyHandled = 1;
+  Component * actualFloatingWindow = rootComponent->children[0];
+  Component * urlBox = actualFloatingWindow->children[0];
+  Component * urlInput = urlBox->children[1];
+  Component * treeView = actualFloatingWindow->children[1]->children[0];
+  Component * commandHint = actualFloatingWindow->children[2]->children[0];
+
+  SaveOpenFileWindowData * extraData = rootComponent->extraData;
+  
+  // Try to handle with children
+  int old_state = extraData->currentState;
+
+  //Otherwise handle it here
+  switch(extraData->currentState){
+    case 0:
+      // Treeview Movement
+      switch(keypress){
+        case '\n':
+          focusCmp(objectManagerComponent);
+          deleteBufferStackComponent(saveOpenFileWindow);
+          //focusComponent = objectManagerComponent;
+          saveOpenFileWindow = NULL;
+          return 1;
+          break;
+        case 27:
+          //Exit component
+          //focusBuffer(&parentComponent);
+          focusCmp(topMenu);
+          deleteBufferStackComponent(saveOpenFileWindow);
+          //focusComponent = objectManagerComponent;
+          saveOpenFileWindow = NULL;
+          return 1;
+          break;
+        case 'j':
+        case 'k':
+          keyHandled = defaultTreeViewInputHandler(treeView, keypress);
+          break;
+        case 'h':
+          scanAndFillDirectoryTreeView(treeView->treeview_properties.child->data, treeView);
+          updateUrlInputFromTreeview(treeView, urlInput->settings_properties.focusElement);
+          break;
+        case 'l':
+          char * pathToScan = ((char *) (treeView->treeview_properties.selectedElement->data));
+          debug("Path to scan %s", pathToScan);
+          if (isFolder(pathToScan)){
+            scanAndFillDirectoryTreeView(pathToScan, treeView);
+            updateUrlInputFromTreeview(treeView, urlInput->settings_properties.focusElement);
+          }
+          break;
+        case 'i':
+          extraData->currentState = 1;
+          insertString(urlInput->settings_properties.child->line_text_data.textContent, &extraData->lastUri);
+          urlInput->settings_properties.editing = 1;
+          //strcpy("Hello there :D", urlInput->settings_properties.focusElement->line_text_data.textContent);
+          break;
+        default:
+          keyHandled = 0;
+        break;
+      }
+      break;
+    case 1:
+      // Inside URL Input
+      if (keypress == 27 || keypress == '\n'){
+        extraData->currentState = 0;
+        urlInput->settings_properties.editing = 0;
+        if (keypress == '\n'){
+          char * urlToScan;
+          //urlInput->settings_properties.focusElement->line_text_data.textContent;
+          SettingsElement * focusElement = urlInput->settings_properties.focusElement;
+          if (focusElement != NULL){
+            urlToScan = focusElement->line_text_data.textContent;
+            debug("Url to scan %s", urlToScan);
+
+            if (isFolder(urlToScan)){
+              scanAndFillDirectoryTreeView(urlToScan, treeView);
+              updateUrlInputFromTreeview(treeView, urlInput->settings_properties.focusElement);
+            }
+          }
+        }else{
+          insertString(extraData->lastUri, &urlInput->settings_properties.child->line_text_data.textContent);
+          int urlLength = strlen(urlInput->settings_properties.child->line_text_data.textContent);
+          urlInput->settings_properties.child->line_text_data.cursorPosition = urlLength;
+        }
+      }else{
+        keyHandled = urlInput->onKeyPress(urlInput, keypress);
+      }
+      break;
+  }
+
+  switch(extraData->currentState){
+    case 0:
+      urlBox->borderColor = BORDER_COLOR;
+      treeView->parent->borderColor = BORDER_SELECTED;
+      insertString("hjkl) Navigate tree  \u21B5) Select  i) Edit URL   ESC) Cancel", &(commandHint->text_properties.content));
+      break;
+    case 1:
+      urlBox->borderColor = BORDER_SELECTED;
+      treeView->parent->borderColor = BORDER_COLOR;
+      insertString("ESC) Exit insertion  \u21B5) Confirm insertion", &(commandHint->text_properties.content));
+      break;
+  }
+
+  Component * stateCmpMap[] = {treeView->parent, urlBox};
+  updateComponent(stateCmpMap[old_state], 0);
+  updateComponent(stateCmpMap[extraData->currentState], 0);
+  if(old_state != extraData->currentState)
+    updateComponent(commandHint->parent, 0);
+
+  return keyHandled;
+}
+
 void updateUrlInputFromTreeview(Component * treeView, SettingsElement * urlInput){
   int url_len = strlen(treeView->treeview_properties.child->data)-3;
   if(urlInput->line_text_data.textContent != NULL){
@@ -2007,6 +2140,22 @@ void importSTLAction(DropDownEntry * ddEntry){
   showImportSTLWindow();
 }
 
+void saveFileAction(DropDownEntry * ddEntry){
+  showSaveOpenProjectWindow(0);
+}
+
+void saveAsFileAction(DropDownEntry * ddEntry){
+  showSaveOpenProjectWindow(0);
+}
+
+void openFileAction(DropDownEntry * ddEntry){
+  showSaveOpenProjectWindow(1);
+}
+
+//**************************************************************
+//            Renderer logic functions
+//**************************************************************
+
 /*Function that imports a new object to the scene
  * uri: path to the object
  * format: 0 stl*/
@@ -2208,7 +2357,7 @@ void showImportSTLWindow(){
     treeViewBox->bottomToTopOf = commandHintBox;
     viewport->bottomToTopOf = commandHintBox;
 
-    Component * commandHint = newTextComponent("hjkl) Navigate tree  l) Preview model  ESC) Cancel", commandHintBox);
+    Component * commandHint = newTextComponent("hjkl) Navigate tree  l) Preview model  i) URL edit   ESC) Cancel", commandHintBox);
     commandHint->bottomToBottomOf = commandHintBox;
     commandHint->startToStartOf = commandHintBox;
     commandHint->endToEndOf = commandHintBox;
@@ -2263,6 +2412,135 @@ void showImportSTLWindow(){
   focusBuffer(floatingWindow);
   focusComponent = floatingWindow;
 }
+
+void showSaveOpenProjectWindow(int open){
+  Component * floatingWindow = saveOpenFileWindow;
+  if (floatingWindow == NULL){
+    floatingWindow = createFloatingWindow();
+    Component * actualFloatingWindow = floatingWindow->children[0];
+    //Create the actual floating window content
+    //Search URL
+    Component * urlBox = newContainerCmp(actualFloatingWindow);
+    urlBox->height = 3;
+    urlBox->border = 1;
+    urlBox->autoWidth = 2;
+    urlBox->topToTopOf = actualFloatingWindow;
+    urlBox->startToStartOf = actualFloatingWindow;
+    urlBox->endToEndOf = actualFloatingWindow;
+    urlBox->childCount = 2;
+    urlBox->children = malloc(sizeof(Component*)*urlBox->childCount);
+
+    Component * urlComponent = newSettingsComponent(urlBox);
+    SettingsElement * urlInput = newSettingsLineText("", -1, NULL, NULL);
+    urlInput->line_text_data.width = -1;
+    urlComponent->settings_properties.child = urlInput;
+    //urlComponent->settings_properties.focusElement = urlInput;
+    urlComponent->topToTopOf = urlBox;
+    urlComponent->startToStartOf = urlBox;
+    urlComponent->endToEndOf = urlBox;
+    urlComponent->bottomToBottomOf = urlBox;
+    urlComponent->autoWidth = 2;
+    urlComponent->autoHeight = 0;
+    urlComponent->height = 1;
+    urlComponent->margin = 1;
+    urlComponent->onKeyPress = handleSettingInput;
+
+    Component * urlTitle;
+    if(open){
+      urlTitle = newTextComponent(" Open URL ", urlBox);
+    }else{
+      urlTitle = newTextComponent(" Save URL ", urlBox);
+    }
+    urlTitle->topToTopOf = urlBox;
+    urlTitle->startToStartOf = urlBox;
+    urlTitle->endToEndOf = urlBox;
+    urlTitle->xBias = 0;
+    urlTitle->marginStart = 3;
+    //urlTitle->marginTop = 1;
+    //
+
+    urlBox->children[0] = urlTitle;
+    urlBox->children[1] = urlComponent;
+
+    Component * treeViewBox = newContainerCmp(actualFloatingWindow);
+    treeViewBox->topToBottomOf = urlBox;
+    treeViewBox->startToStartOf = actualFloatingWindow;
+    //treeViewBox->bottomToBottomOf= actualFloatingWindow;
+    treeViewBox->endToEndOf = actualFloatingWindow;
+    treeViewBox->autoHeight = 2;
+    treeViewBox->autoWidth = 2;
+    treeViewBox->border = 1;
+    treeViewBox->padding = 1;
+    treeViewBox->borderColor = BORDER_SELECTED;
+
+    Component * treeView = newTreeViewComponent(treeViewBox);
+    treeView->topToTopOf = treeViewBox;
+    treeView->bottomToBottomOf = treeViewBox;
+    treeView->startToStartOf = treeViewBox;
+    treeView->endToEndOf = treeViewBox;
+    treeView->autoHeight = 2;
+    treeView->autoWidth = 2;
+    treeView->border = 1;
+
+    treeViewBox->childCount = 1;
+    treeViewBox->children = malloc(sizeof(Component *) * treeViewBox->childCount);
+    treeViewBox->children[0] = treeView;
+
+    // Comand hints
+    Component * commandHintBox = newContainerCmp(actualFloatingWindow);
+    commandHintBox->bottomToBottomOf = actualFloatingWindow;
+    commandHintBox->startToStartOf = actualFloatingWindow;
+    commandHintBox->endToEndOf = actualFloatingWindow;
+    commandHintBox->height = 1;
+    commandHintBox->autoHeight = 0;
+    commandHintBox->autoWidth = 2;
+    commandHintBox->border = 0;
+    treeViewBox->bottomToTopOf = commandHintBox;
+
+    Component * commandHint = newTextComponent("hjkl) Navigate tree  \u21B5) Select  i) Edit URL   ESC) Cancel", commandHintBox);
+    commandHint->bottomToBottomOf = commandHintBox;
+    commandHint->startToStartOf = commandHintBox;
+    commandHint->endToEndOf = commandHintBox;
+    commandHint->topToTopOf = commandHintBox;
+    commandHint->autoHeight = 2;
+    commandHint->autoWidth = 2;
+    commandHint->border = 0;
+
+    commandHintBox->childCount = 1;
+    commandHintBox->children = malloc(sizeof(Component * ) * commandHintBox->childCount);
+    commandHintBox->children[0] = commandHint;
+
+    actualFloatingWindow->childCount = 3;
+    actualFloatingWindow->children = malloc(sizeof(Component * ) * actualFloatingWindow->childCount);
+    actualFloatingWindow->children[0] = urlBox;
+    actualFloatingWindow->children[1] = treeViewBox;
+    actualFloatingWindow->children[2] = commandHintBox;
+
+    //Fill tree view
+    char cwd[1024];
+
+    if (getcwd(cwd, sizeof(cwd)) != NULL) {
+      printf("Current working directory: %s\n", cwd);
+      scanAndFillDirectoryTreeView(cwd, treeView);
+    } else {
+      perror("getcwd() error");
+      scanAndFillDirectoryTreeView("~", treeView);
+    }
+    updateUrlInputFromTreeview(treeView, urlInput);
+
+
+    floatingWindow->onKeyPress = handleSaveFileInput;
+    saveOpenFileWindow = floatingWindow;
+    updateComponent(floatingWindow, 1);
+  }
+  floatingWindow->extraData = malloc(sizeof(SaveOpenFileWindowData));
+  ((SaveOpenFileWindowData *) floatingWindow->extraData)->lastUri = NULL;
+  ((SaveOpenFileWindowData *) floatingWindow->extraData)->currentState = 0;
+
+  focusBuffer(floatingWindow);
+  focusComponent = floatingWindow;
+}
+
 
 /**
  * @brief Scans a directory and fills a tree view based on that data
@@ -2469,9 +2747,10 @@ void initUI() {
 
 
   DropDownEntry * fileTab = newDropDownEntry(topBarMenu, NULL, " File ");
-  newDropDownEntry(topBarMenu, fileTab, "Save");
-  newDropDownEntry(topBarMenu, fileTab, "Safe as");
-  newDropDownEntry(topBarMenu, fileTab, "Open");
+  newDropDownEntry(topBarMenu, fileTab, "Save")->action = saveFileAction;
+  newDropDownEntry(topBarMenu, fileTab, "Safe as")->action = saveAsFileAction;
+  newDropDownEntry(topBarMenu, fileTab, "Open")->action = openFileAction;
+
   DropDownEntry * objTab = newDropDownEntry(topBarMenu, NULL, " Objects ");
   DropDownEntry * newObjTab = newDropDownEntry(topBarMenu, objTab, "New");
   //newDropDownEntry(topBarMenu, newObjTab, "Cube");
