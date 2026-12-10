@@ -19,6 +19,8 @@ typedef struct Quaternion{
 typedef struct Camara{
 	Vector3d pos;
 	Vector3d dir;
+	Vector3d up;
+	Vector3d side;
 	int fov;
 } Camera;
 
@@ -49,7 +51,12 @@ typedef struct Mesh{
 	Polygon polygons[];
 } Mesh;
 
-enum ObjectType {Plano, Cubo, Poligono, Malla};
+enum ObjectType {Plano, Cubo, Poligono, Malla, Floor};
+
+typedef struct Material{
+	Vector3d color;
+	int lighting;
+} Material;
 
 typedef struct Object{
 	enum ObjectType tipo;
@@ -63,6 +70,10 @@ typedef struct Object{
 	Vector3d pos;
 	Vector3d scale;
 	Vector3d rot;
+	Material * material;
+	int isSelected; // 0 No, 1 move, 2 rotate, 3 scale
+	int visible; //0 No, 1 yes
+	int overlay; //0 No, 1 yes
 } Object;
 
 
@@ -125,6 +136,9 @@ typedef struct ViewportSettings{
 	Pixel ** pixel_data_buffer;
 	unsigned char ** gpu_frame_buffer;
 	int is_char_printed;
+	float far_clip;
+	float near_clip;
+	ObjectListNode * scene_objects;
 	} ViewportSettings;
 
 //Global variables
@@ -155,6 +169,7 @@ int updateLight(int id, Light light);
 int deleteLight(int id);
 
 Object * addObject(Object object);
+Object * addObjectViewport(Object object, ViewportSettings * vp_settings);
 int getObject(int id, Object * object);
 ObjectListNode * getAllObjects();
 int updateObject(int id, Object object);
@@ -184,6 +199,7 @@ double rad2deg(double rad);
 Vector3d normalizeVector(Vector3d v);
 Vector3d vectProd(Vector3d v1, Vector3d v2);
 Vector3d vectProjectionIntoPlane(Vector3d point, Vector3d ogPlane, Vector3d normPlane);
+int planeLineIntersectionDistance(Vector3d plane_point, Vector3d plane_norm, Vector3d line_vect, Vector3d line_point, double * result);
 
 
 #endif

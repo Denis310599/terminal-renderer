@@ -28,6 +28,7 @@
 #include "../include/renderer.h"
 #include "../include/viewport.h"
 #include "../include/tuiHandler.h"
+#include "../include/project_saver.h"
 
 /***************************************/
 /*        Data structures              */
@@ -62,7 +63,10 @@ typedef struct {
 
 typedef struct {
   int currentState; // 0 idle, 1 url
+  int isSave;
   char * lastUri;
+  char * fileName;
+  char * savedPath;
 } SaveOpenFileWindowData;
 
 
@@ -112,6 +116,10 @@ void importSTLAction(DropDownEntry * ddEntry);
 void saveFileAction(DropDownEntry * ddEntry);
 void saveAsFileAction(DropDownEntry * ddEntry);
 void openFileAction(DropDownEntry * ddEntry);
+
+void load_scene(char * url);
+void save_scene(char * url);
+void addObjectToScene(char * objName, Object * object);
 
 /***************************************/
 /*        Variable declaration         */
@@ -1344,6 +1352,7 @@ int handleSaveFileInput(Component * rootComponent, char keypress){
   Component * actualFloatingWindow = rootComponent->children[0];
   Component * urlBox = actualFloatingWindow->children[0];
   Component * urlInput = urlBox->children[1];
+  SettingsElement * urlElement = urlInput->settings_properties.child;
   Component * treeView = actualFloatingWindow->children[1]->children[0];
   Component * commandHint = actualFloatingWindow->children[2]->children[0];
 
@@ -1353,24 +1362,66 @@ int handleSaveFileInput(Component * rootComponent, char keypress){
   int old_state = extraData->currentState;
 
   //Otherwise handle it here
+  char * pathToScan;
+  char fullURL[urlInput->settings_properties.child->line_text_data.maxTextSize];
+  char fileName[urlElement->line_text_data.maxTextSize];
+  if(((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->fileName == NULL){
+    strcpy(fileName, "project.tr");
+  }else{
+    strcpy(fileName, ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->fileName);
+  }
+
   switch(extraData->currentState){
     case 0:
       // Treeview Movement
       switch(keypress){
+        case 'i':
+          extraData->currentState = 1;
+          insertString(urlInput->settings_properties.child->line_text_data.textContent, &extraData->lastUri);
+          urlInput->settings_properties.editing = 1;
+          //strcpy("Hello there :D", urlInput->settings_properties.focusElement->line_text_data.textContent);
+          break;
         case '\n':
+          pathToScan = urlInput->settings_properties.focusElement->line_text_data.textContent;
+          debug("Path to scan %s", pathToScan);
+          int isSave = ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->isSave;
+          if (isSave){
+            save_scene(pathToScan);
+            char * savePath = ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath;
+            if(savePath != NULL){
+              free(savePath);
+            }
+            savePath = malloc((strlen(pathToScan)+1)*sizeof(char));
+            strcpy(savePath, pathToScan);
+            ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath = savePath;
+
+          }else{
+            load_scene(pathToScan);
+            char * savePath = ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath;
+            if(savePath != NULL){
+              free(savePath);
+            }
+            savePath = malloc((strlen(pathToScan)+1)*sizeof(char));
+            strcpy(savePath, pathToScan);
+            ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath = savePath;
+          }
           focusCmp(objectManagerComponent);
-          deleteBufferStackComponent(saveOpenFileWindow);
+          //deleteBufferStackComponent(saveOpenFileWindow);
+          //saveOpenFileWindow = NULL;
+          saveOpenFileWindow->isVisible = 0;
+          focusBuffer(&parentComponent);
           //focusComponent = objectManagerComponent;
-          saveOpenFileWindow = NULL;
           return 1;
           break;
         case 27:
           //Exit component
           //focusBuffer(&parentComponent);
           focusCmp(topMenu);
-          deleteBufferStackComponent(saveOpenFileWindow);
+          //deleteBufferStackComponent(saveOpenFileWindow);
           //focusComponent = objectManagerComponent;
-          saveOpenFileWindow = NULL;
+          //saveOpenFileWindow = NULL;
+          saveOpenFileWindow->isVisible = 0;
+          focusBuffer(&parentComponent);
           return 1;
           break;
         case 'j':
@@ -1380,20 +1431,44 @@ int handleSaveFileInput(Component * rootComponent, char keypress){
         case 'h':
           scanAndFillDirectoryTreeView(treeView->treeview_properties.child->data, treeView);
           updateUrlInputFromTreeview(treeView, urlInput->settings_properties.focusElement);
+          strcpy(fullURL, urlInput->settings_properties.focusElement->line_text_data.textContent);
+          strcat(fullURL, fileName);
+
+          if(urlElement->line_text_data.textContent != NULL){
+            free(urlElement->line_text_data.textContent);
+          }
+          urlElement->line_text_data.textContent = calloc(sizeof(char)*(urlElement->line_text_data.maxTextSize+1), sizeof(char));
+          urlElement->line_text_data.textContent[urlElement->line_text_data.maxTextSize] = '\0';
+          strncpy(urlElement->line_text_data.textContent,
+              fullURL,
+              strlen(fullURL));
+          urlElement->line_text_data.textContent[strlen(urlElement->line_text_data.textContent)] = '\0';
+          urlElement->line_text_data.cursorPosition = strlen(fullURL);
+
+          updateComponent(urlInput, 0);
           break;
         case 'l':
-          char * pathToScan = ((char *) (treeView->treeview_properties.selectedElement->data));
+          pathToScan = ((char *) (treeView->treeview_properties.selectedElement->data));
           debug("Path to scan %s", pathToScan);
           if (isFolder(pathToScan)){
             scanAndFillDirectoryTreeView(pathToScan, treeView);
             updateUrlInputFromTreeview(treeView, urlInput->settings_properties.focusElement);
+            strcpy(fullURL, urlInput->settings_properties.focusElement->line_text_data.textContent);
+            strcat(fullURL, "/");
+            strcat(fullURL, fileName);
+            if(urlElement->line_text_data.textContent != NULL){
+              free(urlElement->line_text_data.textContent);
+            }
+            urlElement->line_text_data.textContent = calloc(sizeof(char)*(urlElement->line_text_data.maxTextSize+1), sizeof(char));
+            urlElement->line_text_data.textContent[urlElement->line_text_data.maxTextSize] = '\0';
+            strncpy(urlElement->line_text_data.textContent,
+                fullURL,
+                strlen(fullURL));
+            urlElement->line_text_data.textContent[strlen(urlElement->line_text_data.textContent)] = '\0';
+            urlElement->line_text_data.cursorPosition = strlen(fullURL);
+            debug("Full URL: %s", fullURL);
           }
-          break;
-        case 'i':
-          extraData->currentState = 1;
-          insertString(urlInput->settings_properties.child->line_text_data.textContent, &extraData->lastUri);
-          urlInput->settings_properties.editing = 1;
-          //strcpy("Hello there :D", urlInput->settings_properties.focusElement->line_text_data.textContent);
+          updateComponent(urlInput, 0);
           break;
         default:
           keyHandled = 0;
@@ -1416,6 +1491,23 @@ int handleSaveFileInput(Component * rootComponent, char keypress){
             if (isFolder(urlToScan)){
               scanAndFillDirectoryTreeView(urlToScan, treeView);
               updateUrlInputFromTreeview(treeView, urlInput->settings_properties.focusElement);
+            }else{
+              //Get the name and update it
+              int auxBuffLen = strlen(urlToScan);
+              char auxBuffer[auxBuffLen];
+              for(int i = auxBuffLen-1; i>=0; i--){
+                if (urlToScan[i] == '/'){
+                  auxBuffer[auxBuffLen-i] = '\0';
+                  break;
+                }
+                auxBuffer[auxBuffLen-i] = urlToScan[i];
+              }
+              int nameLen = strlen(auxBuffer);
+              for (int i = nameLen-1; i>=0; i--){
+                fileName[nameLen-i] = auxBuffer[i];
+              }
+              fileName[nameLen] = '\0';
+              strcpy(((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->fileName, fileName);
             }
           }
         }else{
@@ -1428,6 +1520,7 @@ int handleSaveFileInput(Component * rootComponent, char keypress){
       }
       break;
   }
+  int isSave = ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->isSave;
 
   switch(extraData->currentState){
     case 0:
@@ -2141,7 +2234,18 @@ void importSTLAction(DropDownEntry * ddEntry){
 }
 
 void saveFileAction(DropDownEntry * ddEntry){
-  showSaveOpenProjectWindow(0);
+  char * savePath;
+  if (saveOpenFileWindow != NULL && saveOpenFileWindow->extraData != NULL){ 
+    savePath = ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath;
+  }else{
+    savePath = NULL;
+  }
+
+  if (savePath == NULL){
+    showSaveOpenProjectWindow(0);
+  }else{
+    save_scene(savePath);
+  }
 }
 
 void saveAsFileAction(DropDownEntry * ddEntry){
@@ -2175,24 +2279,6 @@ void loadNewObject(char * uri, int format){
   debug("Object imported! Adding object to object manager");
 
   
-  //Add element to top of the object manager
-  //TODO: Move this to a new function
-  TreeViewElement * treeViewElem = newTreeViewElement(NULL, 0);
-  if (objectTreeView->treeview_properties.child == NULL){
-    objectTreeView->treeview_properties.child = treeViewElem;
-  }else{
-    //First item has new previous
-    objectTreeView->treeview_properties.child->prevElement = treeViewElem;
-    //objectTreeView->treeview_properties.child->status = 0;
-    treeViewElem->parentElement = objectTreeView->treeview_properties.child->parentElement;
-    //objectTreeView->treeview_properties.child->parentElement = NULL;
-    //New inserted item has the previous first as next
-    treeViewElem->nextElement = objectTreeView->treeview_properties.child;
-    
-    //The new object base child has changed
-    objectTreeView->treeview_properties.child = treeViewElem;
-  }
-
   //Get the file name
   char objectName[1024];
   int nameStartIndex = 0;
@@ -2210,16 +2296,37 @@ void loadNewObject(char * uri, int format){
 
   strncpy(objectName, uri + nameStartIndex, nameEndIndex - nameStartIndex);
 
-
-  addStringToTable(objectName, &(treeViewElem->texts));
-  treeViewElem->data = createdObject;
-  objectTreeView->treeview_properties.selectedElement = treeViewElem;
-  selectedTreeElem = treeViewElem;
-  selectedObject = createdObject;
-
+  addObjectToScene(objectName, createdObject);
   //Udate the tree view to add this new item
   updateComponent(objectTreeView, 0);
 }
+
+void addObjectToScene(char * objName, Object * object){
+  //Add element to top of the object manager
+  TreeViewElement * treeViewElem = newTreeViewElement(NULL, 0);
+  if (objectTreeView->treeview_properties.child == NULL){
+    objectTreeView->treeview_properties.child = treeViewElem;
+  }else{
+    //First item has new previous
+    objectTreeView->treeview_properties.child->prevElement = treeViewElem;
+    //objectTreeView->treeview_properties.child->status = 0;
+    treeViewElem->parentElement = objectTreeView->treeview_properties.child->parentElement;
+    //objectTreeView->treeview_properties.child->parentElement = NULL;
+    //New inserted item has the previous first as next
+    treeViewElem->nextElement = objectTreeView->treeview_properties.child;
+    
+    //The new object base child has changed
+    objectTreeView->treeview_properties.child = treeViewElem;
+  }
+
+  addStringToTable(objName, &(treeViewElem->texts));
+  treeViewElem->data = object;
+  objectTreeView->treeview_properties.selectedElement = treeViewElem;
+  selectedTreeElem = treeViewElem;
+  selectedObject = object;
+
+}
+
 
 void rotateObject(Object * object, vec3 axis, float angle){
   //Calculate current rotation matrix
@@ -2527,17 +2634,40 @@ void showSaveOpenProjectWindow(int open){
       scanAndFillDirectoryTreeView("~", treeView);
     }
     updateUrlInputFromTreeview(treeView, urlInput);
-
+    
+    SettingsElement * urlElement = urlInput;
+    char fullURL[urlInput->line_text_data.maxTextSize];
+    strcpy(fullURL, urlInput->line_text_data.textContent);
+    strcat(fullURL, "project.tr");
+    debug("Full URL: %s", fullURL);
+    if(urlElement->line_text_data.textContent != NULL){
+      free(urlElement->line_text_data.textContent);
+    }
+    urlElement->line_text_data.textContent = calloc(sizeof(char)*(urlElement->line_text_data.maxTextSize+1), sizeof(char));
+    urlElement->line_text_data.textContent[urlElement->line_text_data.maxTextSize] = '\0';
+    strncpy(urlElement->line_text_data.textContent,
+        fullURL,
+        strlen(fullURL));
+    urlElement->line_text_data.textContent[strlen(urlElement->line_text_data.textContent)] = '\0';
+    urlElement->line_text_data.cursorPosition = strlen(fullURL);
+    
 
     floatingWindow->onKeyPress = handleSaveFileInput;
     saveOpenFileWindow = floatingWindow;
     updateComponent(floatingWindow, 1);
+    floatingWindow->extraData = malloc(sizeof(SaveOpenFileWindowData));
+    ((SaveOpenFileWindowData *) floatingWindow->extraData)->lastUri = NULL;
+    ((SaveOpenFileWindowData *) floatingWindow->extraData)->savedPath = NULL;
+    ((SaveOpenFileWindowData *) floatingWindow->extraData)->currentState = 0;
+    ((SaveOpenFileWindowData *) floatingWindow->extraData)->isSave = !open;
+    ((SaveOpenFileWindowData *) floatingWindow->extraData)->fileName = malloc(strlen("project.tr")*sizeof(char) +1);
+    strcpy(((SaveOpenFileWindowData *) floatingWindow->extraData)->fileName, "project.tr");
   }
-  floatingWindow->extraData = malloc(sizeof(SaveOpenFileWindowData));
-  ((SaveOpenFileWindowData *) floatingWindow->extraData)->lastUri = NULL;
-  ((SaveOpenFileWindowData *) floatingWindow->extraData)->currentState = 0;
+
+
 
   focusBuffer(floatingWindow);
+  floatingWindow->isVisible = 1;
   focusComponent = floatingWindow;
 }
 
@@ -3702,4 +3832,73 @@ void sleep_us(long microseconds) {
     ts.tv_sec = microseconds / 1000000;
     ts.tv_nsec = (microseconds % 1000000) * 1000;
     nanosleep(&ts, NULL);
+}
+
+void save_scene(char * url){
+    //Prepare the objects to save
+    Scene scene = {0};
+    
+    //Camera
+    scene.viewportCamera = viewport->viewport_properties.vp_settings->render_settings->active_camera;
+
+    //Objects
+    TreeViewElement * current = objectTreeView->treeview_properties.child;
+    while(current != NULL){
+        scene.object_count++;
+        scene.objects = realloc(scene.objects, (scene.object_count) * sizeof(Object));
+        scene.objects[scene.object_count-1] = *((Object *) current->data);
+        scene.obj_names = realloc(scene.obj_names, (scene.object_count ) * sizeof(char *));
+        scene.obj_names[scene.object_count-1] = current->texts.table[2];
+        current = getNextTreeViewElement(current, 0);
+    }
+
+    int ok = save_scene_tr(url, &scene);
+    if (ok){
+        debug("Scene saved successfully");
+    }else{
+        debug("Error saving the scene");
+    }
+}
+
+void load_scene(char * url){
+    //Prepare the objects to save
+    Scene scene = {0};
+    int ok = load_scene_tr(url, &scene);
+    if (ok){
+        debug("Scene loaded successfully");
+    }else{
+        debug("Error loading the scene");
+    }
+    
+    //Camera
+    viewport->viewport_properties.vp_settings->render_settings->active_camera = scene.viewportCamera;
+
+    //Objects
+    TreeViewElement * current = objectTreeView->treeview_properties.child;
+    Object * currentObj = NULL;
+    while(current != NULL){
+        deleteObject((Object *) current->data);
+        currentObj = current->data;
+        if(currentObj->tipo == Malla){
+          free(currentObj->p_malla);
+        }
+        if(currentObj->material != NULL){
+          free(currentObj->material);
+        }
+        free(currentObj);
+        current->data = NULL;
+        current = getNextTreeViewElement(current, 0);
+    }
+    clearTreeViewElements(objectTreeView);
+
+    current = NULL;
+    for (int i = 0; i<scene.object_count; i++){
+      debug("Adding new object: %d", scene.obj_names[i]);
+      Object * obj = addObject(scene.objects[i]);
+      addObjectToScene(scene.obj_names[i], obj);
+    }
+    objectManagerData->lastSelectedElement = objectTreeView->treeview_properties.child;
+
+    updateComponent(objectTreeView, 0);
+    updateComponent(viewport, 0);
 }

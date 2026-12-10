@@ -2909,6 +2909,17 @@ Component * getRootComponent(Component * component){
 void focusBuffer(Component * rootComponent){
   //Searchs for the buffer in the stack
   debug("Focusing buffer %d", rootComponent);
+  debug("Current buffer stack");
+  
+  //Do something here for forcing a draw
+  if (rootComponent != bufferStack[bufferStackLength-1]){
+    debug("Focus buffer forced a redraw");
+    redrawBuffers = 1;
+  }
+
+  for (int i = 0; i< bufferStackLength; i++){
+    debug("  %d", bufferStack[i]);
+  }
   int rootPosition = -1;
   for (int i = 0; i<bufferStackLength; i++){
     if (bufferStack[i] == rootComponent){
@@ -2916,13 +2927,15 @@ void focusBuffer(Component * rootComponent){
       break;
     }
   }
+  debug("Root position %d", rootPosition);
   if (rootPosition != -1){
     //Moves the stack at front if exists
     if (rootPosition == (bufferStackLength-1)) return;
+    debug("Moving from %d to %d. %d window", bufferStack[rootPosition +1], bufferStack[rootPosition], bufferStackLength - rootPosition -1);
 
     memmove(bufferStack + rootPosition,
             bufferStack + rootPosition +1,
-            bufferStackLength - rootPosition-1);
+            sizeof(Component *) * (bufferStackLength - rootPosition-1));
 
   }else{
     //Adds the stack at front if not exists
@@ -2936,11 +2949,6 @@ void focusBuffer(Component * rootComponent){
     debug("  %d", bufferStack[i]);
   }
 
-  //Do something here for forcing a draw
-  if (rootComponent != bufferStack[bufferStackLength-1]){
-    debug("Focus buffer forced a redraw");
-    redrawBuffers = 1;
-  }
 
 }
 
