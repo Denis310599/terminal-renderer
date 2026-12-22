@@ -80,7 +80,7 @@ void vp_init_viewport(ViewportSettings * viewportSettings){
 	if(viewportSettings->render_settings->gpu_mode == 1){
 		GPU_MODE = 1;
 	}
-	payload = base64_encode(SHM_NAME, strlen(	SHM_NAME), &output_length);
+	payload = base64_encode(SHM_NAME, strlen(SHM_NAME), &output_length);
 
 	
 }

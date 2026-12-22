@@ -576,10 +576,12 @@ void drawTabView(Component *component, Component *parent, int forceDraw) {
       titleLength = max_titleLength >= (titleLength - auxOffset)
                         ? (titleLength - auxOffset)
                         : max_titleLength;
+      debug(".. titleLength: %d", titleLength);
+      debug(".. auxOffset: %d", auxOffset);
+      debug(".. maxTitleLength: %d", max_titleLength);
       char *title = malloc(sizeof(char) * (titleLength+1));
       // strncpy(title, component->tabview_properties.tabTitles.table[i],
       // titleLength);
-      debug(".. titleLength: %d", titleLength);
 
       if (titleLength > 0) {
         strncpy(title,
@@ -2399,9 +2401,9 @@ Component *newTabView(Component * parent) {
   cont->component_type = tabview_t;
 
   // cont->tabview_properties.iconStart = malloc(sizeof(char)*2);
-  cont->tabview_properties.iconStart = " < ";
+  cont->tabview_properties.iconStart = " <1 ";
   // cont->tabview_properties.iconEnd = malloc(sizeof(char)*2);
-  cont->tabview_properties.iconEnd = " > ";
+  cont->tabview_properties.iconEnd = " 3> ";
 
   cont->tabview_properties.tabPosition = 0;
   cont->tabview_properties.tabHeight = 1;
@@ -2527,6 +2529,7 @@ SettingsElement * newSettingsElement(char * title, SettingsElement * prevElement
   SettingsElement * element = malloc(sizeof(SettingsElement));
   element->nextElement = NULL;
   element->previousElement = NULL;
+  element->extraData = NULL;
   if (prevElement != NULL){
     element->previousElement = prevElement;
     element->previousElement->nextElement = element;
@@ -2985,7 +2988,6 @@ void deleteBufferStackComponent(Component * rootComponent){
   bufferStackLength--;
   bufferStack = realloc(bufferStack, bufferStackLength*sizeof(Component *));
 
-
   //if (rootPosition == 0){
   //  focusComponent = bufferStack[0];
   //}
@@ -2994,7 +2996,6 @@ void deleteBufferStackComponent(Component * rootComponent){
     deleteComponent(rootComponent); 
   }
   redrawBuffers = 1;
-
 }
 
 void deleteComponent(Component * component){

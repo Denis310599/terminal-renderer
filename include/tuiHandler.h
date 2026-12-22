@@ -112,6 +112,7 @@ typedef struct SettingsElement {
   struct SettingsElement *previousElement;
   struct SettingsElement *nextElement;
   enum SettingFieldType fieldType;
+  void * extraData;
   union{
     NumberSetting number_data;
     LineTextSetting line_text_data;
