@@ -86,6 +86,8 @@ typedef struct{
   char * savePath;
 } RenderSettingsWindowData;
 
+enum RenderSettingId {rs_res_x, rs_res_y, rs_render_path};
+
 
 /***************************************/
 /*        Function declaration         */
@@ -122,6 +124,8 @@ void showSaveOpenProjectWindow(int open);
 void scanAndFillDirectoryTreeView(char * path, Component * treeView);
 void showRenderSettingsWindow();
 SelectPathWindowData * showSelectPathWindow(char * title, char * defaultName, int isFolder, void (*onClose)(SelectPathWindowData * data, int closed));
+void saveRenderSettingsFromWindow(Component * renderWindow);
+void fillRenderSettingsWindow(Component * renderWindow);
 
 int handleObjectManajerKeyPress(Component *component, char keypress);
 void handleSelectedObjectAction(char keypress, float scaler);
@@ -1769,7 +1773,7 @@ int handleRenderSettingsInput(Component * rootComponent, char keypress){
 
   switch(keypress){
     case '\n': 
-      if (focusSettingElement->extraData != NULL && *(int *) focusSettingElement->extraData == 1){
+      if (focusSettingElement->extraData != NULL && *(enum RenderSettingId *) focusSettingElement->extraData == rs_render_path){
         //Element is a path
         SelectPathWindowData * pathData = showSelectPathWindow(focusSettingElement->title, "render.png", 0, handleSettingPathOnClose);
         pathData->pathInput = focusSettingElement;
@@ -1784,6 +1788,9 @@ int handleRenderSettingsInput(Component * rootComponent, char keypress){
         //If no settings involved, handle tab change or esc
         switch(keypress){
           case 27:
+            //Save all settings
+            saveRenderSettingsFromWindow(rootComponent);
+
             //Close the window
             focusCmp(topMenu);
             renderSettingsWindow->isVisible = 0;
@@ -1838,6 +1845,81 @@ void handleSettingPathOnClose(SelectPathWindowData * data, int closed){
   if(closed == 0){
     pathInputElement->line_text_data.textContent = data->lastFullUrl;
     updateComponent(pathInputComponent, 0);
+  }
+}
+
+void saveRenderSettingsFromWindow(Component * renderWindow){
+  Component * actualFloatingWindow = renderWindow->children[0];
+  Component * tabView = actualFloatingWindow->children[0];
+  Component * settingsCmp = tabView->children[tabView->tabview_properties.selectedTab];
+
+  //Navigate every tab
+  for (int tabIndex = 0;
+      tabIndex<tabView->tabview_properties.tabCount;
+      tabIndex++){
+    SettingsElement * currentElement = tabView->children[tabIndex]->settings_properties.child;
+    
+    //Navigate every item
+    while(currentElement != NULL){
+      if (currentElement->extraData == NULL ||
+          currentElement->fieldType == title_s){
+        currentElement = currentElement->nextElement;
+        continue;
+      }
+
+      switch(*(enum RenderSettingId*)(currentElement->extraData)){
+        //Tab 1: General settings
+        case rs_res_x: 
+          currentRenderSettings.res_x = currentElement->number_data.int_value;
+          break;
+        case rs_res_y: 
+          currentRenderSettings.res_y = currentElement->number_data.int_value;
+          break;
+        case rs_render_path: 
+          insertString(currentElement->line_text_data.textContent, &currentRenderSettings.savePath);
+          break;
+      }
+      
+      currentElement = currentElement->nextElement;
+    }
+  }
+}
+
+void fillRenderSettingsWindow(Component * renderWindow){
+  Component * actualFloatingWindow = renderWindow->children[0];
+  Component * tabView = actualFloatingWindow->children[0];
+  Component * settingsCmp = tabView->children[tabView->tabview_properties.selectedTab];
+
+  //Navigate every tab
+  for (int tabIndex = 0;
+      tabIndex<tabView->tabview_properties.tabCount;
+      tabIndex++){
+    SettingsElement * currentElement = tabView->children[tabIndex]->settings_properties.child;
+    
+    //Navigate every item
+    while(currentElement != NULL){
+      if (currentElement->extraData == NULL ||
+          currentElement->fieldType == title_s){
+        currentElement = currentElement->nextElement;
+        continue;
+      }
+
+      switch(*(enum RenderSettingId*)(currentElement->extraData)){
+        //Tab 1: General settings
+        case rs_res_x: 
+          currentElement->number_data.int_value = currentRenderSettings.res_x;
+          break;
+        case rs_res_y: 
+          currentElement->number_data.int_value = currentRenderSettings.res_y;
+          break;
+        case rs_render_path: 
+          if(currentRenderSettings.savePath == NULL) break;
+          insertString(currentRenderSettings.savePath, &currentElement->line_text_data.textContent);
+          break;
+      }
+      currentElement = currentElement->nextElement;
+
+    }
   }
 }
 
@@ -2049,6 +2131,7 @@ int handleSettingsNumberFieldKeypress(Component * component, char keypress){
       //Take what's on the left and what's on the right. Add those up with the new input value
       float multiplyer = settings->focusElement->number_data.multiplyer;
       int pressedNumber = keypress - '0';
+      debug("Multiplier: %f", multiplyer);
       if (settings->focusElement->number_data.float_type == 1){
         //Float number
         float inputNumber = settings->focusElement->number_data.float_value;
@@ -2064,7 +2147,7 @@ int handleSettingsNumberFieldKeypress(Component * component, char keypress){
         int leftPart = (int) floor(inputNumber/(multiplyer*10.0f));
         int currentPart = (int) floor(inputNumber/multiplyer);
         float rightPart = inputNumber - (currentPart*multiplyer);
-        settings->focusElement->number_data.float_value = leftPart*multiplyer*10 +
+        settings->focusElement->number_data.int_value = leftPart*multiplyer*10 +
           pressedNumber * multiplyer + 
           rightPart;
 
@@ -3172,12 +3255,17 @@ void showRenderSettingsWindow(){
     //outputPorperties->settings_properties.fieldUpdated = handleObjectPropertiesUpdate;
     SettingsElement * settingElement = newSettingsTitleElement("Resolution", outputPorperties->settings_properties.child, NULL);
     settingElement = newSettingsNumberInput("  x", 0, settingElement, NULL);
+    settingElement->extraData = malloc(sizeof(enum RenderSettingId));
+    *(enum RenderSettingId *)settingElement->extraData = rs_res_x;
+
     settingElement = newSettingsNumberInput("  y", 0, settingElement, NULL);
+    settingElement->extraData = malloc(sizeof(enum RenderSettingId));
+    *(enum RenderSettingId *)settingElement->extraData = rs_res_y;
+
     settingElement = newSettingsLineText("Save path", 1024, settingElement, NULL);
     settingElement->line_text_data.width = 1024;
-
-    settingElement->extraData = malloc(sizeof(int));
-    *(int *)settingElement->extraData = 1;
+    settingElement->extraData = malloc(sizeof(enum RenderSettingId));
+    *(enum RenderSettingId *)settingElement->extraData = rs_render_path;
 
     // Comand hints
     Component * commandHintBox = newContainerCmp(actualFloatingWindow);
@@ -3211,6 +3299,8 @@ void showRenderSettingsWindow(){
     floatingWindow->onKeyPress = handleRenderSettingsInput;
     updateComponent(floatingWindow, 1);
   }
+
+  fillRenderSettingsWindow(floatingWindow);
 
   focusBuffer(floatingWindow);
   floatingWindow->isVisible = 1;
