@@ -77,6 +77,7 @@ void updateString(char **origin, char *text);
 /*Variable deffinitions*/
 Component parentComponent;
 ComponentTable cmpsToUpdate; 
+ComponentTable cmpsToUpdateWhileDrawing; 
 int bufferStackLength = 0;
 /*Color deffinitions*/
 const Color DEFAULT_BORDER_COLOR = (Color){130, 130, 130};
@@ -99,6 +100,7 @@ int redrawBuffers = 1;
 int lowerBufferToUpdate = 0;
 Component ** bufferStack = NULL;
 static volatile sig_atomic_t resize_pending = 0;
+int drawingUI = 0;
 
 
 /*Function that handles the default operation of a cmp. It passes the onclick to
@@ -182,6 +184,10 @@ void handle_resize(int a) {
 
 void updateComponent(Component *component, int resize) {
   debug("Updating component %d", component);
+  if (drawingUI){
+    addComponentToTable(component, &cmpsToUpdateWhileDrawing);
+    cmpsToUpdateWhileDrawing.resized[cmpsToUpdateWhileDrawing.length-1] = resize;
+  }
   if (resize == 1) {
     markComponentResized(getRootComponent(component));
     redrawBuffers = 1;
@@ -208,6 +214,7 @@ void updateComponent(Component *component, int resize) {
   for(int i = 0; i< cmpsToUpdate.length; i++){
     if(cmpsToUpdate.table[i] == component){
       cmpPresent++;
+      debug("Component already set to update");
       break;
     }
   }
@@ -451,24 +458,39 @@ void drawViewport(Component *component, Component *parent, int forceDraw) {
         component->real_width * ws.ws_xpixel / ws.ws_col;
     component->viewport_properties.vp_settings->screen_height =
         component->real_height * ws.ws_ypixel / ws.ws_row;
-    component->viewport_properties.vp_settings->render_settings->screen_height =
-        component->viewport_properties.vp_settings->screen_height;
-    component->viewport_properties.vp_settings->render_settings->screen_width =
-        component->viewport_properties.vp_settings->screen_width;
 
-    if (component->viewport_properties.vp_settings->window != NULL) {
-      resizeWindow(component->viewport_properties.vp_settings);
+    if (component->viewport_properties.vp_settings->is_viewport == 1){
+      component->viewport_properties.vp_settings->render_settings->screen_height =
+          component->viewport_properties.vp_settings->screen_height;
+      component->viewport_properties.vp_settings->render_settings->screen_width =
+          component->viewport_properties.vp_settings->screen_width;
+
+    }else{
+      component->isUpdated = 0;
     }
 
-    debug("Viewport Size: %d x; %d y",
-          component->viewport_properties.vp_settings->screen_width,
-          component->viewport_properties.vp_settings->screen_height);
+    if (component->viewport_properties.vp_settings->render_settings->gpu_mode == 1){
 
-    //printBuffer(component);
-    if (component->viewport_properties.vp_settings->window == NULL) {
-      debug("Initializing viewport");
-      vp_init_viewport(component->viewport_properties.vp_settings);
+      if (component->viewport_properties.vp_settings->window != NULL) {
+        resizeWindow(component->viewport_properties.vp_settings);
+      }
+
+      debug("Viewport Size: %d x; %d y",
+            component->viewport_properties.vp_settings->screen_width,
+            component->viewport_properties.vp_settings->screen_height);
+
+      //printBuffer(component);
+      if (component->viewport_properties.vp_settings->window == NULL) {
+        debug("Initializing viewport");
+        vp_init_viewport(component->viewport_properties.vp_settings);
+      }
+    }else{
+      if (component->viewport_properties.vp_settings->pixel_data_buffer == NULL){
+        vp_init_viewport(component->viewport_properties.vp_settings);
+      }
     }
+
+
 
     debug("%dx, %dy", component->viewport_properties.vp_settings->x,
           component->viewport_properties.vp_settings->y);
@@ -484,6 +506,12 @@ void drawViewport(Component *component, Component *parent, int forceDraw) {
         if (bufferStackLength == (i+1)){
           debug("Actually drawing viewport");
           vp_render_viewport(component->viewport_properties.vp_settings);
+          if (component->viewport_properties.vp_settings->is_viewport == 0){
+            if (component->viewport_properties.vp_settings->render_status != 2){
+              debug("Render status: %d", component->viewport_properties.vp_settings->render_status);
+              updateComponent(component, 0); 
+            }
+          }
           debug("Actually drawed viewport");
         }
         else{
@@ -1636,6 +1664,16 @@ void drawDrowDownMenu(Component *component, int forceDraw) {
                 menuSettings->colors[2],
                 menuSettings->colors[3],
                 component);
+    }else{
+      aux_x = start_x + component->real_width - arrowLengthEnd;
+      char blankArrow[arrowLengthEnd+1];
+      memset(blankArrow, ' ', arrowLengthEnd);
+      blankArrow[arrowLengthEnd] = '\0';
+      printText(aux_x, aux_y, blankArrow,
+                menuSettings->colors[2],
+                menuSettings->colors[3],
+                component);
+
     }
   }
 
@@ -1649,6 +1687,7 @@ void drawUI() {
     handle_resize(0);
   }
   int updatingHints = 0;
+  drawingUI = 1;
 
   if (cmpsToUpdate.length > 0){
     debug("There are components to update");
@@ -1690,10 +1729,17 @@ void drawUI() {
     }
   }
   lowerBufferToUpdate = -1;
+  drawingUI = 0;
   //drawComponent(&parentComponent, &parentComponent, &actionHints, &modeHints);
   if (updatingHints == 1){
     // int i = 0/0;
+    debug("Clearing cmpsToUpdate");
     emptyComponentTable(&cmpsToUpdate);
+    for (int i = 0; i<cmpsToUpdateWhileDrawing.length; i++){
+      updateComponent(cmpsToUpdateWhileDrawing.table[i], cmpsToUpdateWhileDrawing.resized[i]);
+    }
+    debug("Clearing cmpsToUpdateWhileDrawing");
+    emptyComponentTable(&cmpsToUpdateWhileDrawing);
   }
 }
 
@@ -2384,6 +2430,8 @@ Component *newViewport(Component * parent) {
   cont->viewport_properties.vp_settings->render_settings = NULL;
   cont->viewport_properties.vp_settings->window = NULL;
   cont->viewport_properties.vp_settings->scene_objects = NULL;
+  cont->viewport_properties.vp_settings->x_offset = 0;
+  cont->viewport_properties.vp_settings->y_offset = 0;
 
   debug("Create Viewport");
   vp_create_viewport(cont->viewport_properties.vp_settings);
@@ -2826,10 +2874,13 @@ void addComponentToTable(Component *component, ComponentTable *table) {
         component);
   Component **auxTable = malloc(sizeof(Component *) * (table->length + 1));
   memcpy(auxTable, table->table, table->length * sizeof(Component *));
+  int *auxTableRes = malloc(sizeof(int) * (table->length + 1));
+  memcpy(auxTableRes, table->table, table->length * sizeof(int));
   if (table->length > 0)
     free(table->table);
   table->table = auxTable;
   table->table[table->length] = component;
+  table->resized = auxTableRes;
   table->length++;
 }
 
@@ -3209,3 +3260,9 @@ size_t getStringColumnIndex(char * str, int target_col){
     return (size_t)(ptr - str);
 }
 
+void sleep_us(long microseconds) {
+    struct timespec ts;
+    ts.tv_sec = microseconds / 1000000;
+    ts.tv_nsec = (microseconds % 1000000) * 1000;
+    nanosleep(&ts, NULL);
+}

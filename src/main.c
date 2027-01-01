@@ -126,6 +126,7 @@ void showRenderSettingsWindow();
 SelectPathWindowData * showSelectPathWindow(char * title, char * defaultName, int isFolder, void (*onClose)(SelectPathWindowData * data, int closed));
 void saveRenderSettingsFromWindow(Component * renderWindow);
 void fillRenderSettingsWindow(Component * renderWindow);
+void showRenderWindow();
 
 int handleObjectManajerKeyPress(Component *component, char keypress);
 void handleSelectedObjectAction(char keypress, float scaler);
@@ -144,6 +145,7 @@ void saveFileAction(DropDownEntry * ddEntry);
 void saveAsFileAction(DropDownEntry * ddEntry);
 void openFileAction(DropDownEntry * ddEntry);
 void renderSettingsAction(DropDownEntry * ddEntry);
+void renderAction(DropDownEntry * ddEntry);
 
 void load_scene(char * url);
 void save_scene(char * url);
@@ -166,6 +168,7 @@ Component * commandHintComponent;
 ObjectManagerData * objectManagerData;
 Object * axisObjects[12];
 Component * importSTLWindow = NULL;
+Component * renderWindow = NULL;
 Component * saveOpenFileWindow = NULL;
 Component * selectPathWindow = NULL;
 Component * renderSettingsWindow = NULL;
@@ -175,8 +178,9 @@ RenderSettingsWindowData currentRenderSettings = {0};
 /***************************************/
 /*        Main loop                    */
 /***************************************/
-int main() {
-  DEBUG = 1;
+int main(int argc, char ** argv) {
+  DEBUG = 0;
+  int firstLoad = 1;
   initUI();
   initTUI();
   initRenderSettings();
@@ -201,6 +205,20 @@ int main() {
     // getchar();
     // int aux = 0/0;
     // vp_render_viewport(&viewport);
+    if( firstLoad == 1){
+      firstLoad = 0;
+      //Process the cli argumentschar *project_path = NULL;
+      if (argc > 1) {
+          char *full_path = realpath(argv[1], NULL);
+          debug("Trying to open %s. Full path: %s", argv[1], full_path);
+          if (full_path) {
+              //Load the scene
+              load_scene(full_path);
+              free(full_path);
+          }
+      }
+
+    }
   }
 }
 
@@ -536,20 +554,24 @@ int handleTreeViewInput(Component *component, char keypress) {
     case 'r':
       objectManagerData->movementMode = 2;
       updateComponent(viewport, 0);
+      calculateHintsObjectManager();
       break;
     case 'n':
       //New object
       //loadNewObject("../assets/teapot.stl", 0);
       showImportSTLWindow();
       updateThisCMP = 0;
+      calculateHintsObjectManager();
       break;
     case 't':
       objectManagerData->movementMode = 1;
       updateComponent(viewport, 0);
+      calculateHintsObjectManager();
       break;
     case 'q':
       objectManagerData->movementMode = 3;
       updateComponent(viewport, 0);
+      calculateHintsObjectManager();
       break;
     case 'f':
       //if (objectManagerData->movementMode == 3)
@@ -558,13 +580,16 @@ int handleTreeViewInput(Component *component, char keypress) {
     case '+':
       objectManagerData->scaler *= 10;
       updateComponent(component, 0);
+      calculateHintsObjectManager();
       break;
     case '-':
       objectManagerData->scaler *= 0.1;
       updateComponent(component, 0);
+      calculateHintsObjectManager();
       break;
     case 'g':
       objectManagerData->global = !objectManagerData->global;
+      calculateHintsObjectManager();
       break;
     case 'w':
     case 'a':
@@ -1564,7 +1589,7 @@ int handleSelectPathInput(Component * rootComponent, char keypress){
 }
 
 int handleSaveFileInput(Component * rootComponent, char keypress){
-  debug("Handling keypress on ImportSTL. Input: %c", keypress);
+  debug("Handling keypress on load saved scene. Input: %c", keypress);
   int keyHandled = 1;
   Component * actualFloatingWindow = rootComponent->children[0];
   Component * urlBox = actualFloatingWindow->children[0];
@@ -1613,14 +1638,18 @@ int handleSaveFileInput(Component * rootComponent, char keypress){
             ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath = savePath;
 
           }else{
-            load_scene(pathToScan);
-            char * savePath = ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath;
-            if(savePath != NULL){
-              free(savePath);
+            pathToScan = ((char *) (treeView->treeview_properties.selectedElement->data));
+            if(!isFolder(pathToScan)){
+              load_scene(pathToScan);
+              char * savePath = ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath;
+              if(savePath != NULL){
+                free(savePath);
+              }
+              savePath = malloc((strlen(pathToScan)+1)*sizeof(char));
+              strcpy(savePath, pathToScan);
+              ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath = savePath;
+
             }
-            savePath = malloc((strlen(pathToScan)+1)*sizeof(char));
-            strcpy(savePath, pathToScan);
-            ((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->savedPath = savePath;
           }
           focusCmp(objectManagerComponent);
           //deleteBufferStackComponent(saveOpenFileWindow);
@@ -1724,7 +1753,7 @@ int handleSaveFileInput(Component * rootComponent, char keypress){
                 fileName[nameLen-i] = auxBuffer[i];
               }
               fileName[nameLen] = '\0';
-              strcpy(((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->fileName, fileName);
+              insertString(fileName, &((SaveOpenFileWindowData *) saveOpenFileWindow->extraData)->fileName);
             }
           }
         }else{
@@ -1760,6 +1789,56 @@ int handleSaveFileInput(Component * rootComponent, char keypress){
 
   return keyHandled;
 }
+
+int handleRenderWindowInput(Component * rootComponent, char keypress){
+  debug("Handling keypress on Render Window. Input: %c", keypress);
+  int keyHandled = 1;
+  int offsetMultiplier = 10;
+  Component * actualFloatingWindow = rootComponent->children[0];
+  Component * commandHint = actualFloatingWindow->children[2]->children[0];
+  Component * viewportWindow = actualFloatingWindow->children[1]->children[0];
+
+  switch(keypress){
+    case '\n': 
+      break;
+    case 27:
+      //Close the window
+      focusCmp(topMenu);
+      renderWindow->isVisible = 0;
+      focusBuffer(&parentComponent);
+      break;
+    case 'h':
+      viewportWindow->viewport_properties.vp_settings->x_offset-=offsetMultiplier;
+      updateComponent(viewportWindow, 0);
+      break;
+    case 'l':
+      viewportWindow->viewport_properties.vp_settings->x_offset+=offsetMultiplier;
+      updateComponent(viewportWindow, 0);
+      break;
+    case 'j':
+      viewportWindow->viewport_properties.vp_settings->y_offset+=offsetMultiplier;
+      updateComponent(viewportWindow, 0);
+      break;
+    case 'k':
+      viewportWindow->viewport_properties.vp_settings->y_offset-=offsetMultiplier;
+      updateComponent(viewportWindow, 0);
+      break;
+    case 'i':
+      viewportWindow->viewport_properties.vp_settings->zoom*=2;
+      updateComponent(viewportWindow, 0);
+      break;
+    case 'o':
+      viewportWindow->viewport_properties.vp_settings->zoom/=2;
+      updateComponent(viewportWindow, 0);
+      break;
+      
+
+    default:
+      break;
+  }
+  return keyHandled;
+}
+
 
 int handleRenderSettingsInput(Component * rootComponent, char keypress){
   debug("Handling keypress on RenderSettings. Input: %c", keypress);
@@ -2634,6 +2713,10 @@ void renderSettingsAction(DropDownEntry * ddEntry){
   showRenderSettingsWindow();
 }
 
+void renderAction(DropDownEntry * ddEntry){
+  showRenderWindow();
+}
+
 //**************************************************************
 //            Renderer logic functions
 //**************************************************************
@@ -2729,6 +2812,105 @@ void rotateObject(Object * object, vec3 axis, float angle){
   object->rot.x = rad2deg(finalAngles[0]);
   object->rot.y = rad2deg(finalAngles[1]);
   object->rot.z = rad2deg(finalAngles[2]);
+}
+
+void showRenderWindow(){
+  Component * floatingWindow = renderWindow;
+  if (floatingWindow == NULL){
+    floatingWindow = createFloatingWindow();
+    Component * actualFloatingWindow = floatingWindow->children[0];
+    //Create the actual floating window content
+
+    //Top menuDropDownMenu(child);
+    Component * topBarMenu = newDropDownMenu(actualFloatingWindow);
+    topBarMenu->topToTopOf = actualFloatingWindow;
+    topBarMenu->startToStartOf = actualFloatingWindow;
+    topBarMenu->endToEndOf = actualFloatingWindow;
+    DropDownEntry * fileTab = newDropDownEntry(topBarMenu, NULL, " Image ");
+    newDropDownEntry(topBarMenu, fileTab, "Safe as");//->action = saveAsFileAction;
+
+    topBarMenu->autoWidth = 2;
+    topBarMenu->autoHeight = 0;
+    topBarMenu->height = 1;
+
+
+    //Viewport
+    Component * viewportCont = newContainerCmp(actualFloatingWindow);
+    viewportCont->endToEndOf = actualFloatingWindow;
+    viewportCont->startToStartOf = actualFloatingWindow;
+    viewportCont->topToBottomOf = topBarMenu;
+    //viewportCont->bottomToBottomOf = actualFloatingWindow;
+    viewportCont->autoHeight = 2;
+    viewportCont->autoWidth = 2;
+    viewportCont->padding = 1;
+
+    Component * viewportPreview = newViewport(viewportCont);
+    viewportPreview->topToTopOf = viewportCont;
+    viewportPreview->bottomToBottomOf = viewportCont;
+    viewportPreview->startToStartOf = viewportCont;
+    viewportPreview->endToEndOf = viewportCont;
+    viewportPreview->autoHeight = 2;
+    viewportPreview->autoWidth = 2;
+    viewportCont->childCount = 1;
+    viewportCont->children = malloc(sizeof(Component *) * viewportCont->childCount);
+    viewportCont->children[0] = viewportPreview;
+    viewportPreview->viewport_properties.vp_settings->render_settings->active_camera =
+      viewport->viewport_properties.vp_settings->render_settings->active_camera;
+
+    // Comand hints
+    Component * commandHintBox = newContainerCmp(actualFloatingWindow);
+    commandHintBox->bottomToBottomOf = actualFloatingWindow;
+    commandHintBox->startToStartOf = actualFloatingWindow;
+    commandHintBox->endToEndOf = actualFloatingWindow;
+    commandHintBox->height = 1;
+    commandHintBox->autoHeight = 0;
+    commandHintBox->autoWidth = 2;
+    commandHintBox->border = 0;
+    viewportCont->bottomToTopOf = commandHintBox;
+
+    Component * commandHint = newTextComponent("hjkl) Move   io) Zoom   ESC) Cancel", commandHintBox);
+    commandHint->bottomToBottomOf = commandHintBox;
+    commandHint->startToStartOf = commandHintBox;
+    commandHint->endToEndOf = commandHintBox;
+    commandHint->topToTopOf = commandHintBox;
+    commandHint->autoHeight = 2;
+    commandHint->autoWidth = 2;
+    commandHint->border = 0;
+
+    commandHintBox->childCount = 1;
+    commandHintBox->children = malloc(sizeof(Component * ) * commandHintBox->childCount);
+    commandHintBox->children[0] = commandHint;
+
+    actualFloatingWindow->childCount = 3;
+    actualFloatingWindow->children = malloc(sizeof(Component * ) * actualFloatingWindow->childCount);
+    actualFloatingWindow->children[0] = topBarMenu;
+    actualFloatingWindow->children[1] = viewportCont;
+    actualFloatingWindow->children[2] = commandHintBox;
+
+    viewportPreview->viewport_properties.vp_settings->zoom = 1;
+    viewportPreview->viewport_properties.vp_settings->x_offset = 0;
+    viewportPreview->viewport_properties.vp_settings->y_offset = 0;
+    floatingWindow->onKeyPress = handleRenderWindowInput;
+    renderWindow = floatingWindow;
+    updateComponent(floatingWindow, 1);
+  }
+  focusBuffer(floatingWindow);
+  focusComponent = floatingWindow;
+  
+  //Start the rendering stuff
+  Component * actualFloatingWindow = floatingWindow->children[0];
+  Component * viewportPreview = actualFloatingWindow->children[1]->children[0];
+  //viewportPreview->isUpdated = 0;
+  Viewport viewportProperties = viewportPreview->viewport_properties;
+  ViewportSettings * viewportSettings = viewportProperties.vp_settings;
+  RenderSettings renderSettings = *viewportSettings->render_settings;
+  viewportSettings->is_viewport = 0;
+  viewportSettings->render_settings->gpu_mode = 0;
+  viewportSettings->render_settings->screen_width = currentRenderSettings.res_x*0.5;
+  viewportSettings->render_settings->screen_height = currentRenderSettings.res_y*0.5;
+  viewportSettings->render_status = 0;
+  viewportSettings->render_settings->objectPixelBuffer = NULL;
+  viewportSettings->render_settings->commonObjects = NULL;
 }
 
 /*Creates and focuses the impost stl window*/
@@ -3372,7 +3554,7 @@ Component * createFloatingWindow(){
   floatWindow->border = 0;
   floatWindow->padding = 0;
   floatWindow->parent = floatWindow;
-  floatWindow->container_properties.transparent = 1;
+  floatWindow->container_properties.transparent = 0;
   
   floatWindow->childCount = 1;
   floatWindow->children = malloc(sizeof(Component *) * 1);
@@ -3535,7 +3717,7 @@ void initUI() {
   
   DropDownEntry * renderTab = newDropDownEntry(topBarMenu, NULL, " Render ");
   newDropDownEntry(topBarMenu, renderTab, "Settings")->action = renderSettingsAction;
-  newDropDownEntry(topBarMenu, renderTab, "Render");
+  newDropDownEntry(topBarMenu, renderTab, "Render")->action = renderAction;
 
   /*Object container*/
   child = newContainerCmp(&parentComponent);
@@ -4471,12 +4653,6 @@ int isFolder(char * path){
     return is_dir;
 }
 
-void sleep_us(long microseconds) {
-    struct timespec ts;
-    ts.tv_sec = microseconds / 1000000;
-    ts.tv_nsec = (microseconds % 1000000) * 1000;
-    nanosleep(&ts, NULL);
-}
 
 void save_scene(char * url){
     //Prepare the objects to save
@@ -4543,6 +4719,8 @@ void load_scene(char * url){
     }
     objectManagerData->lastSelectedElement = objectTreeView->treeview_properties.child;
 
+    focusCmp(objectTreeView);
+    calculateHintsObjectManager();
     updateComponent(objectTreeView, 0);
     updateComponent(viewport, 0);
 }

@@ -53,6 +53,7 @@ void vp_create_viewport(ViewportSettings * viewportSettings){
 	viewportSettings->is_viewport = 1;
 	viewportSettings->render_settings = renderSettings;
 	viewportSettings->is_char_printed = 0;
+	viewportSettings->pixel_data_buffer = NULL;
 }
 
 void vp_init_viewport(ViewportSettings * viewportSettings){
@@ -62,8 +63,8 @@ void vp_init_viewport(ViewportSettings * viewportSettings){
 	}
 
 
-	Pixel * frameBuffer = malloc(viewportSettings->screen_width*viewportSettings->screen_height*sizeof(Pixel));//[SCREEN_WIDTH*SCREEN_HEIGHT];
-	unsigned char *pixelDataBuffer = (unsigned char *) malloc(viewportSettings->screen_width*viewportSettings->screen_height*3*sizeof(char));
+	Pixel * frameBuffer = malloc(viewportSettings->render_settings->screen_width*viewportSettings->render_settings->screen_height*sizeof(Pixel));//[SCREEN_WIDTH*SCREEN_HEIGHT];
+	unsigned char *pixelDataBuffer = (unsigned char *) malloc(viewportSettings->render_settings->screen_width*viewportSettings->render_settings->screen_height*3*sizeof(char));
 
 	Pixel ** frameBufferPtr = malloc(sizeof(Pixel *));
 	*frameBufferPtr = frameBuffer;
@@ -84,15 +85,151 @@ void vp_init_viewport(ViewportSettings * viewportSettings){
 
 	
 }
+void vp_render_renderer(ViewportSettings * viewportSettings){
+	debug("Rendering render view");
+	int renderWidth = viewportSettings->render_settings->screen_width;
+	int renderHeight = viewportSettings->render_settings->screen_height;
+	int viewportWidth = viewportSettings->screen_width;
+	int viewportHeight = viewportSettings->screen_height;
+	debug("Viewport: %dw %dh", viewportWidth, viewportHeight);
+	debug("Render: %dw %dh", renderWidth, renderHeight);
+	debug("Render status: %d", viewportSettings->render_status);
+	int oldRenderStatus = viewportSettings->render_status;
+	
+	//Orders to render a new frame only when needs to be rendered
+	if (viewportSettings->render_status == 1){
+		if(viewportSettings->render_settings->gpu_mode == 1){
+			//printf("%s", *(viewportSettings->gpu_frame_buffer));
+			//calculateFrameGPU(viewportSettings, *(viewportSettings->gpu_frame_buffer));
+		}else{
+			renderFrameCPU(viewportSettings->render_settings, *(viewportSettings->pixel_data_buffer));
+			if(viewportSettings->render_settings->next_x == -1){
+				//The render finished
+				viewportSettings->render_status = 2;
+			}else{
+				viewportSettings->render_status = 1;
+			}
+		}
+	}
+
+	//Create the base canvas (the image to be rendered)
+	Pixel canvasToPrint[viewportSettings->screen_width*viewportSettings->screen_height];
+	Pixel brownPixel = {0};
+	brownPixel.r = 50;
+	brownPixel.g = 50;
+	brownPixel.b = 50;
+	Pixel blackPixel = {0};
+	blackPixel.r = 0;
+	blackPixel.g = 0;
+	blackPixel.b = 0;
+
+	if (oldRenderStatus == 0){ 
+		//Plot a black wall
+		viewportSettings->render_status = 1;
+		viewportSettings->render_settings->next_y = 0;
+		viewportSettings->render_settings->next_x = 0;
+
+		for (int y = 0; y<viewportHeight; y++){
+			for (int x = 0; x<viewportWidth; x++){  
+				//debug("X: %d, Y: %d", x, y);
+				int viewport_index = (viewportWidth)*y + x;
+				int render_index = (renderWidth)*y + x;
+				canvasToPrint[viewport_index] = brownPixel;
+				//*(viewportSettings->pixel_data_buffer)[render_index] = blackPixel;
+			}
+		}
+	}else{
+		//Pixel data buffer contains the render output image
+		//Fill with image content or black otherwise
+		Pixel * originalImage = *viewportSettings->pixel_data_buffer;
+		int x_offset = viewportSettings->x_offset;
+		int y_offset = viewportSettings->y_offset;
+		float zoom = viewportSettings->zoom;
+		for (int y = 0; y<viewportHeight; y++){
+			for (int x = 0; x<viewportWidth; x++){  
+				//debug("X: %d, Y: %d", x, y);
+				int viewport_index = (viewportWidth)*y + x;
+				if (x+x_offset < 0 || x+x_offset >= renderWidth){
+					canvasToPrint[viewport_index] = brownPixel;
+					continue;
+				}
+				if (y+y_offset < 0 || y+y_offset >= renderHeight){
+					canvasToPrint[viewport_index] = brownPixel;
+					continue;
+				}
+				int render_index = (renderWidth)*(y+y_offset) + (x+x_offset);
+				canvasToPrint[viewport_index] = originalImage[render_index];
+				//canvasToPrint[viewport_index] = whitePixel;
+			}
+		}
+	}
+	//Draw the arrow indicator
+	if(viewportSettings->render_status != 2){
+		int start_x = viewportSettings->render_settings->next_x;
+		int start_y = viewportSettings->render_settings->next_y;
+		int viewport_index = (viewportWidth)* viewportSettings->render_settings->next_y + viewportSettings->render_settings->next_x;
+		int render_index = (renderWidth)* viewportSettings->render_settings->next_y + viewportSettings->render_settings->next_x;
+		int exitLoop = 0;
+		for (int y = start_y; y<renderHeight; y++){
+			for (int x = start_x; x<renderWidth; x++){
+				int index = viewportWidth*y + x;
+				if (y < (start_y+2) && x < start_x + 5){
+					canvasToPrint[index] = brownPixel;
+				}else if(x < (start_x+2) && y < start_y + 5){
+					canvasToPrint[index] = brownPixel;
+				}else if(y > (start_y+5) && x > (start_x+5)){
+					exitLoop = 1;
+					break;
+				}
+			}
+			if (exitLoop == 1) break;
+		}
+	}
+	
+
+	//Move cursor to location and prints
+	//printf("Moving cursor\n");
+	printf("\033[0;0H");
+	fflush(stdout);
+	char moveCursor[] = "123[200;200H";
+	//printf("%d\n",viewportSettings->x);
+	//printf("%d\n",viewportSettings->y);
+	fflush(stdout);
+	sprintf((char *) moveCursor, "\033[%d;%dH", viewportSettings->y+1, viewportSettings->x+1);
+	//printf("%s",moveCursor);
+	fwrite(moveCursor, sizeof(char), strlen(moveCursor), stdout);
+	fflush(stdout);
+
+	//printf("Printing viewport\n");
+	debug("Plotting image at %dx %dy", viewportSettings->x, viewportSettings->y);
+	//fflush(stdout);
+
+	//Shows in the viewport
+	/*if(viewportSettings->is_char_printed == 1){
+		char * output = malloc(sizeof(char)*(((viewportSettings->screen_width+1)*viewportSettings->screen_height)+ 10));
+		postProcessFrameToChar(*(viewportSettings->pixel_data_buffer),output);
+		printf("%s\n", output);
+	}else{
+		printFrameGP(*(viewportSettings->pixel_data_buffer),*(viewportSettings->gpu_frame_buffer), viewportSettings);
+	}*/
+	printFrameGP(canvasToPrint, NULL, viewportSettings);
+
+}
 
 /*Function that renders a frame in a viewport*/
 void vp_render_viewport(ViewportSettings * viewportSettings){
+	debug("On render viewport");
+	if (viewportSettings->is_viewport == 0){
+		//Rendering the renderer
+		vp_render_renderer(viewportSettings);
+		return;
+	}
 	//Orders to render a new frame
 	if(viewportSettings->render_settings->gpu_mode){
 		//printf("%s", *(viewportSettings->gpu_frame_buffer));
 		calculateFrameGPU(viewportSettings, *(viewportSettings->gpu_frame_buffer));
 	}else{
-		renderFrame(*(viewportSettings->pixel_data_buffer));
+		renderFrameCPU(viewportSettings->render_settings, *(viewportSettings->pixel_data_buffer));
 	}
 
 	//Move cursor to location and prints
@@ -328,6 +465,7 @@ void printFrameGP(Pixel * buffer, unsigned char * pixel_data_in, ViewportSetting
 	//unsigned char *auxBuffer = malloc(5100 * sizeof(char)); 
 
 	if(pixel_data_in == NULL){
+		//It comes from the CPU render pipeline
 		//Creates the pixel data
 		pixelData = malloc(sizeof(unsigned char)*pixelCount*3); 
 		for(long int pixel_index = 0; pixel_index<pixelCount; pixel_index++){
@@ -336,7 +474,18 @@ void printFrameGP(Pixel * buffer, unsigned char * pixel_data_in, ViewportSetting
 			pixelData[pixel_index*3+2] = (unsigned char) buffer[pixel_index].r;
 		}
 	}else{
-		pixelData = pixel_data_in;
+		//It comes from the GPU render pipeline
+		pixelData = malloc(sizeof(unsigned char)*pixelCount*3); 
+		for (int y = 0; y<viewport_settins->screen_height; y++){
+			for (int x = 0; x<viewport_settins->screen_width; x++){
+				int pd_index = (viewport_settins->screen_width*y)+(x);
+				int pdi_index = (viewport_settins->screen_width*(viewport_settins->screen_height-1-y))+(x);
+				pixelData[pd_index*3] = pixel_data_in[pdi_index*3];
+				pixelData[pd_index*3+1] = pixel_data_in[pdi_index*3+1];
+				pixelData[pd_index*3+2] = pixel_data_in[pdi_index*3+2];
+			}
+		}
+		//pixelData = pixel_data_in;
 	}
 	//Creates the protocol message to be printed that kitty protocol understands.
 	//payload = base64_encode(pixelData, pixelCount*3, &output_length);
@@ -394,6 +543,9 @@ void printFrameGP(Pixel * buffer, unsigned char * pixel_data_in, ViewportSetting
 	//fflush(stdout);
 	//printf("\x1b[%d;%dH", 8, 20);
 	//getchar();
+	//if(pixel_data_in == NULL){
+	free(pixelData);
+	//}
 }
 
 void vp_delete_frame(){

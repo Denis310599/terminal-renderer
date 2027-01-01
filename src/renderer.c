@@ -17,20 +17,21 @@ float FLOAT_PRECISSION = 10*FLT_EPSILON;
 int SCREEN_WIDTH = 200;
 int SCREEN_HEIGHT = 50;
 int GPU_MODE = 0;
-int FAST_LIGHT = 0;
+int FAST_LIGHT = 1;
 double FRONT_CLIP = 0.1;
 double UMBRAL_LUZ = 0.1;
 int COLOR_MODE = 0;
 Camera ACTIVE_CAMERA = (Camera){};
 double FPS = 0;
 double DELTA_TIME = 0;
-double PIXEL_RESOL = 2;
+double PIXEL_RESOL = 1;
+int polygonsCreated = 0;
 //Funcion que dibuja el borde en el mapa que se le pasa como parametro
 int dibujaBorde(int x, int y, int indice, char* mapa);
 
 ObjectListNode * preProcessObjectPixelBuffer( ObjectListNode ** buffer );
 void preprocessPolygonFromCube(ObjectListNode ** List, struct Cubo cubo);
-void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon);
+void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon, Vector3d pos, Vector3d scale, Vector3d rot);
 
 //Funcion que dibuja el frame rendereizado en el array que se le especifica
 void procesaPixel(int x, int y, int indice, Pixel* mapa, ObjectListNode ** buffer, ObjectListNode * commonObjects);
@@ -146,42 +147,90 @@ mat4 projection;
 //********************************************************
 //************* Public accessible functions
 //********************************************************
-//Function that renders the frame
-void renderFrame(Pixel * frameBuffer){
+//Function that renders the frame in CPU mode
+void renderFrameCPU(RenderSettings * renderSettings, Pixel * frameBuffer){
 	//Sets up the camera
+	ACTIVE_CAMERA = renderSettings->active_camera;
 	debug("Camera direction: x %f, y %f, z %f", ACTIVE_CAMERA.dir.x, ACTIVE_CAMERA.dir.y, ACTIVE_CAMERA.dir.z);
 	ACTIVE_CAMERA.dir = normalizeVector(ACTIVE_CAMERA.dir);
 	debug("Camera direction: x %f, y %f, z %f", ACTIVE_CAMERA.dir.x, ACTIVE_CAMERA.dir.y, ACTIVE_CAMERA.dir.z);
-	debug("Rendering Frame. GPU: %d", GPU_MODE);
+	//debug("Rendering Frame. GPU: %d", GPU_MODE);
 	//getchar();
-	if(GPU_MODE == 0){
-		debug("Rendering with CPU");
-		//Render in CPU mode
-		//PreProcess the polygons (Pseudo Fragment Shader)
-		ObjectListNode ** bufferObjectPixel = malloc(sizeof(ObjectListNode*)*SCREEN_HEIGHT*SCREEN_WIDTH);// [SCREEN_WIDTH * SCREEN_HEIGHT];
-		ObjectListNode * commonObjectsBuffer = preProcessObjectPixelBuffer(bufferObjectPixel);
-		//getchar();
-		//Process every single Pixel
-		debug("Processing each individual Pixel");
-		for (int y = 0; y<SCREEN_HEIGHT; y++){
-			for (int x = 0; x<SCREEN_WIDTH; x++){  
-				debug("============\nPixel %d, %d\n", x, y);
-				int i = (SCREEN_WIDTH)*y + x;
-				procesaPixel(x, y, i, frameBuffer, bufferObjectPixel, commonObjectsBuffer);
-				if(x == 20 && y == 20){
-					//getchar();
+	debug("Rendering with CPU");
+	//Render in CPU mode
+	int force_yield = 0;
+	float start_time = clock();
+	float delta_time;// =  ((double)())/CLOCKS_PER_SEC;
+	int start_x = renderSettings->next_x;
+	int start_y = renderSettings->next_y;
+	int screenHeight = renderSettings->screen_height;
+	int screenWidth = renderSettings->screen_width;
+	
+	SCREEN_HEIGHT = screenHeight;
+	SCREEN_WIDTH = screenWidth;
+	//PreProcess the polygons (Pseudo Fragment Shader)
+	ObjectListNode ** bufferObjectPixel; 
+	ObjectListNode * commonObjectsBuffer;
+	if (renderSettings->objectPixelBuffer == NULL){
+		renderSettings->objectPixelBuffer = malloc(sizeof(ObjectListNode*)*screenHeight*screenWidth);// [SCREEN_WIDTH * SCREEN_HEIGHT];
+		renderSettings->commonObjects = preProcessObjectPixelBuffer(renderSettings->objectPixelBuffer);
+		//printf("Polygons added: %d", polygonsCreated);
+	}
+	bufferObjectPixel = renderSettings->objectPixelBuffer;
+	commonObjectsBuffer = renderSettings->commonObjects;
+	
+	//getchar();
+	//Process every single Pixel
+	debug("Processing each individual Pixel");
+	for (int y = start_y; y<screenHeight; y++){
+		for (int x = 0; x<screenWidth; x++){  
+			if(y == start_y && x < start_x){
+				x = start_x-1;
+				continue;
+			}
+			debug("============\nPixel %d, %d\n", x, y);
+			int i = (screenWidth)*y + x;
+			procesaPixel(x, y, i, frameBuffer, bufferObjectPixel, commonObjectsBuffer);
+			delta_time =  ((double)(clock()-start_time))/CLOCKS_PER_SEC;
+			if (delta_time > 0.2f){
+				force_yield = 1;
+				renderSettings->next_y = y;
+				renderSettings->next_x = x;
+				renderSettings->next_x++;
+				if (renderSettings->next_x > screenWidth){
+					renderSettings->next_y++;
+					renderSettings->next_x = 0;
+					if (renderSettings->next_y > screenHeight){
+						renderSettings->next_x = -1;
+						renderSettings->next_y = -1;
+
+					}
 				}
+				break;
+			}
+			if(x == 20 && y == 20){
+				//getchar();
 			}
 		}
-		for(int i = 0; i<(SCREEN_WIDTH * SCREEN_HEIGHT); i++){
+		if (force_yield){
+			break;
+		}
+	}
+
+
+	if (!force_yield){
+		//Render finished successfully
+		renderSettings->next_x = -1;
+		renderSettings->next_y = -1;
+		for(int i = 0; i<(screenWidth * screenHeight); i++){
 			if(bufferObjectPixel[i] != NULL){
 				freeList(bufferObjectPixel[i]);
 			}
 			bufferObjectPixel[i] = NULL;
 		}
 		free(bufferObjectPixel);
-	}else{
-		debug("Rendering with GPU");
+		renderSettings->objectPixelBuffer = NULL;
+		renderSettings->commonObjects = NULL;
 	}
 }
 
@@ -354,9 +403,10 @@ void calculateFrameGPU(ViewportSettings * viewport_settings, unsigned char * pix
 
 	//Pass the matrices to the shader
 	mat4 view;
-	vec3 cameraUp = {currentActiveCam.up.x,
-			currentActiveCam.up.y,
-			currentActiveCam.up.z,
+	//Flip the up. If not, the image gets 180 flipped for some reason
+	vec3 cameraUp = {-currentActiveCam.up.x,
+			-currentActiveCam.up.y,
+			-currentActiveCam.up.z,
 			};
 	vec3 cameraDir = {currentActiveCam.dir.x, currentActiveCam.dir.y, currentActiveCam.dir.z};
 	vec3 cameraRight;
@@ -920,6 +970,10 @@ ObjectListNode * preProcessObjectPixelBuffer( ObjectListNode ** buffer){
 	
 	ObjectListNode * current = listaObjetos;
 	while(current != NULL){
+		if (current->object.visible == 0){
+			current = current->next;
+			continue;
+		}
 		switch(current->object.tipo){
 			case Plano:
 				debug("preprocessPixelBuffer(): Preprocesando Plano");
@@ -931,12 +985,22 @@ ObjectListNode * preProcessObjectPixelBuffer( ObjectListNode ** buffer){
 				break;
 			case Poligono:
 				debug("preprocessPixelBuffer(): Preprocesando poligono");
-				preProcessPolygon(buffer, current->object.poligono);
+				preProcessPolygon(buffer, current->object.poligono,
+							current->object.pos,
+							current->object.scale,
+							current->object.rot
+				);
 				break;
 			case Malla:
 				debug("preProcessPixelBuffer(): Preprocesando Malla");
 				for(int i = 0; i<current->object.p_malla->n_polygon; i++){
-					preProcessPolygon(buffer, current->object.p_malla->polygons[i]);
+					debug("PreProcessing polygon %d", i);
+					//printf("%d\n", i);
+					preProcessPolygon(buffer, current->object.p_malla->polygons[i],
+							current->object.pos,
+							current->object.scale,
+							current->object.rot
+					);
 				}
 				break;
 
@@ -1057,6 +1121,15 @@ int calculaLuminosidadPixel(int x, int y, struct Camara cam, ObjectListNode ** b
 		debug("Luminosidad Total: %d", luminosidadTotal /*rad2deg(anguloIncidenciaLuz)*/);
 	}else{
 		LightListNode * currentLight = listaLuces;
+		if (currentLight == NULL){
+			//Add a light at camera position
+			Light light = {0};
+			light.tipo = point;
+			light.intensidad = 1;
+			light.pos = cam.pos;
+			light.shadow = 1;
+			luminosidadTotal += calculaEfectoLuz(puntoColision, light ,normalSuperficie);
+		}
 		while(currentLight != NULL){	
 			luminosidadTotal += calculaEfectoLuz(puntoColision, currentLight->light,normalSuperficie);
 			debug("Luminosidad Total: %d", luminosidadTotal);
@@ -1356,34 +1429,59 @@ void preprocessPolygonFromCube(ObjectListNode ** buffer, struct Cubo cubo){
 		arrPoligonos[i].p3 = vect_translation(arrPoligonos[i].p3, cubo.pos, 0); 
 
 		//Now we process the polygon
-		preProcessPolygon(buffer, arrPoligonos[i]);
+		preProcessPolygon(buffer, arrPoligonos[i],
+				(Vector3d){0, 0, 0},
+				(Vector3d){1, 1, 1},
+				(Vector3d){0, 0, 0}
+		);
 	}
 }
 
-void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon){
+void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon, Vector3d pos, Vector3d scale, Vector3d rot){
 	debug("\nPreprocesando Poligono");
 	//Project polygon points into plane
-	struct Vector3d p1 = polygon.p1;
-	struct Vector3d p2 = polygon.p2;
-	struct Vector3d p3 = polygon.p3;
+	Quaternion x_rot = newQuat((Vector3d){1, 0, 0}, deg2rad(rot.x));
+	Quaternion y_rot = newQuat((Vector3d){0, 1, 0}, deg2rad(rot.y));
+	Quaternion z_rot = newQuat((Vector3d){0, 0, 1}, deg2rad(rot.z));
+	Vector3d p1 = vect_rot(vect_rot(vect_rot(polygon.p1, x_rot), y_rot), z_rot);
+	Vector3d p2 = vect_rot(vect_rot(vect_rot(polygon.p2, x_rot), y_rot), z_rot);
+	Vector3d p3 = vect_rot(vect_rot(vect_rot(polygon.p3, x_rot), y_rot), z_rot);
+	Vector3d normal = vect_rot(vect_rot(vect_rot(polygon.normal, x_rot), y_rot), z_rot);
+
+	p1 = vect_sum(pos, vect_element_product(p1, scale), 1);
+	p2 = vect_sum(pos, vect_element_product(p2, scale), 1);
+	p3 = vect_sum(pos, vect_element_product(p3, scale), 1);
+	//normal = vect_sum(pos, vect_element_product(normal, scale), 1);
+	debug("pos: %.3f, %.3f, %.3f", pos.x, pos.y, pos.z);
+	debug("rot: %.3f, %.3f, %.3f", rot.x, rot.y, rot.z);
+	debug("scale: %.3f, %.3f, %.3f", scale.x, scale.y, scale.z);
+	debug("Og P1 pos: %.3f, %.3f, %.3f", polygon.p1.x, polygon.p1.y, polygon.p1.z);
+	debug("P1 pos: %.3f, %.3f, %.3f", p1.x, p1.y, p1.z);
+	struct Poligono transformed_polygon = {0};
+	transformed_polygon.p1 = p1;
+	transformed_polygon.p2 = p2;
+	transformed_polygon.p3 = p3;
+	transformed_polygon.normal = normal;
+	
+
 	struct Plano auxPlane;
 	auxPlane.pos = vect_translation( ACTIVE_CAMERA.pos, vect_sum((struct Vector3d){0, 0, 0}, ACTIVE_CAMERA.dir, FRONT_CLIP), 0);
 	auxPlane.normal = normalizeVector(ACTIVE_CAMERA.dir);
-	debug("Pos plano: x %f, y %f, z %f", auxPlane.pos.x, auxPlane.pos.y, auxPlane.pos.z);
+	//debug("Pos plano: x %f, y %f, z %f", auxPlane.pos.x, auxPlane.pos.y, auxPlane.pos.z);
 	struct Vector3d pointCamVector = vect_sum(p1, ACTIVE_CAMERA.pos, -1);	
 	struct Vector3d auxRay = normalizeVector(pointCamVector);
-	//double d1 = moduloVector(pointCamVector);
+	double d1 = moduloVector(pointCamVector);
 	p1 = vect_sum( (Vector3d){0, 0, 0}, auxRay, getDistanciaColisionPlano( ACTIVE_CAMERA.pos, auxRay, auxPlane));
-	debug("P1: x %f, y %f, z %f", p1.x, p1.y, p1.z);
+	//debug("P1: x %f, y %f, z %f", p1.x, p1.y, p1.z);
 
 	pointCamVector = vect_sum(p2, ACTIVE_CAMERA.pos, -1);	
 	auxRay = normalizeVector(pointCamVector);
-	//double d2 = moduloVector(pointCamVector);
+	double d2 = moduloVector(pointCamVector);
 	p2 = vect_sum( (Vector3d){0, 0, 0}, auxRay, getDistanciaColisionPlano( ACTIVE_CAMERA.pos, auxRay, auxPlane));
 
 	pointCamVector = vect_sum(p3, ACTIVE_CAMERA.pos, -1);	
 	auxRay = normalizeVector(pointCamVector);
-	//double d3 = moduloVector(pointCamVector);
+	double d3 = moduloVector(pointCamVector);
 	p3 = vect_sum( (Vector3d){0, 0, 0}, auxRay, getDistanciaColisionPlano( ACTIVE_CAMERA.pos, auxRay, auxPlane));
 
 	//p1 = vectProjectionIntoPlane(p1, ACTIVE_CAMERA.pos, ACTIVE_CAMERA.dir);	
@@ -1392,8 +1490,8 @@ void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon){
 	
 	//Move to local coords.
 	struct Vector3d camVectProy = normalizeVector(vectProjectionIntoPlane( ACTIVE_CAMERA.dir, (struct Vector3d){0, 0, 0}, (struct Vector3d){0, 0, 1}));
-	debug("Vector Projection: x %f, y %f, z %f", camVectProy.x, camVectProy.y, camVectProy.z);
-	debug("Camera direction: x %f, y %f, z %f", ACTIVE_CAMERA.dir.x, ACTIVE_CAMERA.dir.y, ACTIVE_CAMERA.dir.z);
+	//debug("Vector Projection: x %f, y %f, z %f", camVectProy.x, camVectProy.y, camVectProy.z);
+	//debug("Camera direction: x %f, y %f, z %f", ACTIVE_CAMERA.dir.x, ACTIVE_CAMERA.dir.y, ACTIVE_CAMERA.dir.z);
 	double anguloGiro1 =  -anguloEntreVectores(camVectProy, ACTIVE_CAMERA.dir /*normalizeVector(vect_sum((Vector3d){0, 0, 0}, ACTIVE_CAMERA.pos, -1))*/);
 	anguloGiro1 = ACTIVE_CAMERA.dir.z >= 0 ? anguloGiro1 : -anguloGiro1;
 	//Rotation
@@ -1416,9 +1514,9 @@ void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon){
 
 
 	p1 = vect_rot(p1, quatGiro1);
-	debug("P1 local: x %f, y %f, z %f", p1.x, p1.y, p1.z);
+	//debug("P1 local: x %f, y %f, z %f", p1.x, p1.y, p1.z);
 	p1 = vect_rot(p1, newQuat((struct Vector3d){0, 0, 1}, anguloGiroXY));
-	debug("P1 local: x %f, y %f, z %f", p1.x, p1.y, p1.z);
+	//debug("P1 local: x %f, y %f, z %f", p1.x, p1.y, p1.z);
 	p2 = vect_rot(p2,  quatGiro1);
 	p2 = vect_rot(p2, newQuat((struct Vector3d){0, 0, 1}, anguloGiroXY));
 	p3 = vect_rot(p3, quatGiro1);
@@ -1428,8 +1526,8 @@ void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon){
 	double xBoundBoxMin = p1.x < p2.x ? (p1.x < p3.x ? p1.x: p3.x) : (p2.x < p3.x ? p2.x: p3.x);
 	double zBoundBoxMax = p1.z > p2.z ? (p1.z > p3.z ? p1.z: p3.z) : (p2.z > p3.z ? p2.z: p3.z);
 	double zBoundBoxMin = p1.z < p2.z ? (p1.z < p3.z ? p1.z: p3.z) : (p2.z < p3.z ? p2.z: p3.z);
-	//double dBoundBoxMax = d1 > d2 ? (d1 > d3 ? d1: d3) : (d2 > d3 ? d2: d3);
-	//double dBoundBoxMin = d1 < d2 ? (d1 < d3 ? d1: d3) : (d2 < d3 ? d2: d3);
+	double dBoundBoxMax = d1 > d2 ? (d1 > d3 ? d1: d3) : (d2 > d3 ? d2: d3);
+	double dBoundBoxMin = d1 < d2 ? (d1 < d3 ? d1: d3) : (d2 < d3 ? d2: d3);
 
 	//double anchoReal = 2.0*sin(deg2rad((double)myCam.fov)/2.0);
 	double anchoReal = 2.0*tan(deg2rad(ACTIVE_CAMERA.fov/2.0))*FRONT_CLIP;
@@ -1450,23 +1548,26 @@ void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon){
 	ObjectListNode * current;
 	struct Object objAux;
 	objAux.tipo = Poligono;
+	objAux.rot = rot;
+	objAux.pos = pos;
+	objAux.scale = scale;
 	for(int y = zMin; y <= zMax; y++){
 		for(int x = xMin; x <= xMax; x++){
-			objAux.poligono = polygon;
-			//objAux.poligono.dMax = dBoundBoxMax;
-			//objAux.poligono.dMin = dBoundBoxMin;
-			debug("Poligono dentro de screen: x %d, y %d", x, y);
+			objAux.poligono = transformed_polygon;
+			objAux.poligono.dMax = dBoundBoxMax;
+			objAux.poligono.dMin = dBoundBoxMin;
+			//debug("Poligono dentro de screen: x %d, y %d", x, y);
 			//debug("Current: dmin %f, dmax %f", objAux.poligono.dMin, objAux.poligono.dMax);
 
 			//Don't add if polygon is behind another polygon. Add it if is close.
 			current = buffer[x+SCREEN_WIDTH*y];
 			/*if(current != NULL){
-				debug("Actual: dmin %f, dmax %f", current->object.poligono.dMin, current->object.poligono.dMax);
+				//debug("Actual: dmin %f, dmax %f", current->object.poligono.dMin, current->object.poligono.dMax);
 				if(current->object.poligono.dMax < objAux.poligono.dMin){
-					debug("No hago nada");
+					//debug("No hago nada");
 					//farder, do nothing
 				}else if(current->object.poligono.dMin > objAux.poligono.dMax){
-					debug("Insertando Poligono unico");
+					//debug("Insertando Poligono unico");
 					//closer, insert first and remove all
 					freeList(current);
 					//current = newObjectList();
@@ -1475,14 +1576,25 @@ void preProcessPolygon(ObjectListNode ** buffer, struct Poligono polygon){
 					objectListPushFirst(&buffer[x + SCREEN_WIDTH*y], objAux);
 					//buffer[x+SCREEN_WIDTH*y] = current;
 				}else{
-					debug("Add Poligono");
+					//debug("Add Poligono");
 					//In the middle, insert it
 					//objectListPush(current, objAux);
+					if(current->object.poligono.dMin<objAux.poligono.dMin){
+						objAux.poligono.dMin = current->object.poligono.dMin;
+					};
+					if(current->object.poligono.dMax>objAux.poligono.dMax){
+						objAux.poligono.dMax = current->object.poligono.dMax;
+					};
 					objectListPushFirst(&buffer[x + SCREEN_WIDTH*y], objAux);
+					polygonsCreated++;
+					//debug("Polygons added: %d", ++polygonsCreated);
 				}
 			}else{
 				objectListPushFirst(&buffer[x + SCREEN_WIDTH*y], objAux);
+				//debug("Polygons added: %d", ++polygonsCreated);
+				polygonsCreated++;
 			}*/
+			//debug("Polygons added: %d", ++polygonsCreated);
 			objectListPushFirst(&buffer[x + SCREEN_WIDTH*y], objAux);
 		}
 	}
@@ -1683,6 +1795,7 @@ void freeLightList(LightListNode * head){
 //***************************************************************************
 
 
+//Function that performs v1+factor*v2
 struct Vector3d vect_sum(struct Vector3d v1, struct Vector3d v2, double factor){
 	struct Vector3d res = {0.0, 0.0, 0.0};
 	//debug("v1 %f, %f, %f", v1.x, v1.y, v1.z);
