@@ -1794,10 +1794,16 @@ int handleRenderWindowInput(Component * rootComponent, char keypress){
   debug("Handling keypress on Render Window. Input: %c", keypress);
   int keyHandled = 1;
   int offsetMultiplier = 10;
+  float zoomMultiplier = 2;
   Component * actualFloatingWindow = rootComponent->children[0];
   Component * commandHint = actualFloatingWindow->children[2]->children[0];
   Component * viewportWindow = actualFloatingWindow->children[1]->children[0];
 
+  int y_offset = viewportWindow->viewport_properties.vp_settings->y_offset;
+  int x_offset = viewportWindow->viewport_properties.vp_settings->x_offset;
+  float zoom = viewportWindow->viewport_properties.vp_settings->zoom;
+  int width = viewportWindow->viewport_properties.vp_settings->screen_width/2;
+  int height = viewportWindow->viewport_properties.vp_settings->screen_height/2;
   switch(keypress){
     case '\n': 
       break;
@@ -1824,11 +1830,19 @@ int handleRenderWindowInput(Component * rootComponent, char keypress){
       updateComponent(viewportWindow, 0);
       break;
     case 'i':
-      viewportWindow->viewport_properties.vp_settings->zoom*=2;
+      viewportWindow->viewport_properties.vp_settings->zoom*=zoomMultiplier;
+      x_offset = (x_offset + width)*zoomMultiplier - width;
+      y_offset = (y_offset + height)*zoomMultiplier - height;
+      viewportWindow->viewport_properties.vp_settings->x_offset = x_offset;
+      viewportWindow->viewport_properties.vp_settings->y_offset = y_offset;
       updateComponent(viewportWindow, 0);
       break;
     case 'o':
-      viewportWindow->viewport_properties.vp_settings->zoom/=2;
+      viewportWindow->viewport_properties.vp_settings->zoom/=zoomMultiplier;
+      x_offset = (x_offset + width)/zoomMultiplier - width;
+      y_offset = (y_offset + height)/zoomMultiplier - height;
+      viewportWindow->viewport_properties.vp_settings->x_offset = x_offset;
+      viewportWindow->viewport_properties.vp_settings->y_offset = y_offset;
       updateComponent(viewportWindow, 0);
       break;
       

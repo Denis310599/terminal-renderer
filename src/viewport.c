@@ -1,5 +1,6 @@
 #include "./include/glad/glad.h"
 #include <GL/gl.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include "../include/renderer.h"
@@ -141,27 +142,96 @@ void vp_render_renderer(ViewportSettings * viewportSettings){
 	}else{
 		//Pixel data buffer contains the render output image
 		//Fill with image content or black otherwise
+		float zoom = viewportSettings->zoom;
+		int zoomImageHeight = viewportSettings->render_settings->screen_height * zoom;
+		int zoomImageWidth = viewportSettings->render_settings->screen_width * zoom;
 		Pixel * originalImage = *viewportSettings->pixel_data_buffer;
+
+		debug("Zoom image dimenions %dx%d", zoomImageWidth, zoomImageHeight);
+		Pixel * zoomImage = malloc(sizeof(Pixel) * zoomImageHeight * zoomImageWidth);
+		debug("Scaling image");
+		for (int y = 0; y<zoomImageHeight; y++){
+			for (int x = 0; x<zoomImageWidth; x++){  
+				//debug("X: %d, Y: %d", x, y);
+				int zoom_index = (zoomImageWidth)*y + x;
+				float red = 0.0;
+				float green = 0.0;
+				float blue = 0.0;
+				float render_x_start = x/zoom;
+				float render_y_start = y/zoom;
+				float render_x_end = (x+1.0)/zoom;
+				float render_y_end = (y+1.0)/zoom;
+				/*debug("%f %f %f %f", 
+						render_x_start,
+						render_x_end,
+						render_y_start,
+						render_y_end
+				);*/
+
+				float last_y = render_y_start;
+				float current_y = (int)render_y_start+1;
+				if(current_y > render_y_end){
+					current_y = render_y_end;
+				}
+				do{
+					//debug("y-1: %f - y: %f", last_y, current_y);
+					//Row
+					float last_x = render_x_start;
+					float current_x = (int)render_x_start+1;
+					if(current_x > render_x_end){
+						current_x = render_x_end;
+					}
+					float auxRed = 0.0;
+					do{
+						//debug("   x-1: %f - x: %f", last_x, current_x);
+						//debug("   color: %d", originalImage[(int)last_x].r);
+						//debug("   bias: %f", current_x - last_x);
+						auxRed += (float)(originalImage[(int)last_y*renderWidth+(int)last_x].r) * (float)(current_x - last_x);
+						//debug("   aux Red: %f", auxRed);
+						last_x = current_x;
+						current_x = current_x+1;
+						if(current_x > render_x_end){
+							current_x = render_x_end;
+						}
+					}while(last_x != current_x);
+					//debug("color: %f", auxRed);
+					//debug("bias: %f", current_y - last_y);
+					red += auxRed*(current_y - last_y);
+					last_y = current_y;
+					current_y = current_y+1;
+					if(current_y > render_y_end){
+						current_y = render_y_end;
+					}
+				}while(last_y != current_y);
+
+				red = red * zoom * zoom;
+				//debug("== color: %f ==", red);
+				zoomImage[zoom_index] = (Pixel){red, red, red};
+				//canvasToPrint[viewport_index] = whitePixel;
+			}
+		}
+		
+
 		int x_offset = viewportSettings->x_offset;
 		int y_offset = viewportSettings->y_offset;
-		float zoom = viewportSettings->zoom;
 		for (int y = 0; y<viewportHeight; y++){
 			for (int x = 0; x<viewportWidth; x++){  
 				//debug("X: %d, Y: %d", x, y);
 				int viewport_index = (viewportWidth)*y + x;
-				if (x+x_offset < 0 || x+x_offset >= renderWidth){
+				if (x+x_offset < 0 || x+x_offset >= zoomImageWidth){
 					canvasToPrint[viewport_index] = brownPixel;
 					continue;
 				}
-				if (y+y_offset < 0 || y+y_offset >= renderHeight){
+				if (y+y_offset < 0 || y+y_offset >= zoomImageHeight){
 					canvasToPrint[viewport_index] = brownPixel;
 					continue;
 				}
-				int render_index = (renderWidth)*(y+y_offset) + (x+x_offset);
-				canvasToPrint[viewport_index] = originalImage[render_index];
+				int zoom_index = (zoomImageWidth)*(y+y_offset) + (x+x_offset);
+				canvasToPrint[viewport_index] = zoomImage[zoom_index];
 				//canvasToPrint[viewport_index] = whitePixel;
 			}
 		}
+		free(zoomImage);
 	}
 	//Draw the arrow indicator
 	if(viewportSettings->render_status != 2){

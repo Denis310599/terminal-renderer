@@ -20,5 +20,8 @@ void main()
     FragPos = vec3(model * rotation * scale * vec4(aPos, 1.0));
     Normal = vec3(rotation * vec4(aNormal, 1.0));
     gl_Position = projection * view * model * rotation * scale * vec4(aPos, 1.0);
+    //vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0,
+    //                (gl_VertexID == 2) ? 3.0 : -1.0);
+    //gl_Position = vec4(pos, 0.0, 1.0);
 }
 //

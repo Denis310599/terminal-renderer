@@ -37,5 +37,11 @@ void main()
            discard;
         }
     }
+    /*if (gl_FragCoord.x >= 500 &&
+        gl_FragCoord.y >= 500) {
+        //color = vec3(1.0, 0.0, 0.0); // Red
+        FragColor = vec4(1.0, 0.0, 0.0, 1.0);
+    }else{
+    }*/
     FragColor = vec4(result, 1.0);
 }
